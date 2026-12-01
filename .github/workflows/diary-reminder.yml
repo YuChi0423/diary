@@ -1,0 +1,116 @@
+name: 每天進步一點日記提醒
+
+on:
+  schedule:
+    - cron: '0 14 * * *'
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: diary-reminder
+  cancel-in-progress: false
+
+jobs:
+  remind:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+      SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+      DIARY_USER_ID: ${{ secrets.DIARY_USER_ID }}
+      BARK_URL: ${{ secrets.BARK_URL }}
+    steps:
+      - name: 檢查今天的日記並發送提醒
+        shell: python
+        run: |
+          import json
+          import os
+          import sys
+          import uuid
+          from datetime import datetime
+          from urllib.error import HTTPError, URLError
+          from urllib.parse import urlencode, urlsplit
+          from urllib.request import Request, urlopen
+          from zoneinfo import ZoneInfo
+
+          def request_json(url, headers=None, payload=None):
+              body = None if payload is None else json.dumps(payload).encode('utf-8')
+              request = Request(url, data=body, headers=headers or {})
+              try:
+                  with urlopen(request, timeout=30) as response:
+                      return json.load(response)
+              except HTTPError as error:
+                  raise RuntimeError(f'API request failed with HTTP {error.code}') from None
+              except (URLError, TimeoutError, ValueError):
+                  raise RuntimeError('API request failed or returned invalid JSON') from None
+
+          def run():
+              names = ['SUPABASE_URL', 'SUPABASE_SECRET_KEY', 'DIARY_USER_ID', 'BARK_URL']
+              config = {name: os.environ.get(name, '').strip() for name in names}
+              missing = [name for name, value in config.items() if not value]
+              if missing:
+                  raise RuntimeError('Missing repository secrets: ' + ', '.join(missing))
+              for name in ['SUPABASE_URL', 'BARK_URL']:
+                  parsed = urlsplit(config[name])
+                  if parsed.scheme != 'https' or not parsed.netloc or parsed.query or parsed.fragment:
+                      raise RuntimeError(name + ' must be an HTTPS URL without query or fragment')
+              try:
+                  user_id = str(uuid.UUID(config['DIARY_USER_ID']))
+              except ValueError:
+                  raise RuntimeError('DIARY_USER_ID must be a valid user UUID') from None
+
+              base = config['SUPABASE_URL'].rstrip('/')
+              if not base.endswith('/rest/v1'):
+                  base += '/rest/v1'
+              headers = {'apikey': config['SUPABASE_SECRET_KEY']}
+              # Legacy service-role JWT keys also require a bearer header.
+              if config['SUPABASE_SECRET_KEY'].startswith('eyJ'):
+                  headers['Authorization'] = 'Bearer ' + config['SUPABASE_SECRET_KEY']
+              today = datetime.now(ZoneInfo('Asia/Taipei')).date().isoformat()
+
+              def query(filters):
+                  params = {'user_id': 'eq.' + user_id, **filters}
+                  rows = request_json(base + '/diaries?' + urlencode(params), headers)
+                  if not isinstance(rows, list):
+                      raise RuntimeError('Unexpected diaries response')
+                  return rows
+
+              existing = query({'select': 'entry_date', 'entry_date': 'eq.' + today, 'limit': '1'})
+              if existing:
+                  print('Today already has an entry. No reminder sent.')
+                  return
+
+              previous = query({
+                  'select': 'entry_data', 'entry_date': 'lt.' + today,
+                  'order': 'entry_date.desc', 'limit': '1',
+              })
+              tasks = []
+              if previous:
+                  entry = previous[0].get('entry_data')
+                  if isinstance(entry, list) and len(entry) > 3:
+                      tasks = entry[3]
+              if isinstance(tasks, str):
+                  tasks = [{'text': text.strip(), 'done': False}
+                           for text in tasks.replace('、', '\n').splitlines() if text.strip()]
+              if not isinstance(tasks, list):
+                  tasks = []
+              pending = [task['text'].strip() for task in tasks
+                         if isinstance(task, dict) and not task.get('done')
+                         and isinstance(task.get('text'), str) and task['text'].strip()]
+              body = '花三分鐘記下今天的一點進步，忙的話只寫一件明天想試的小行動也可以。'
+              if pending:
+                  body += '\n上一篇想試的小行動：' + '、'.join(pending)[:200]
+              result = request_json(config['BARK_URL'], {'Content-Type': 'application/json'}, {
+                  'title': '每天進步一點', 'body': body,
+                  'url': 'https://yuchi0423.github.io/diary/',
+              })
+              if not isinstance(result, dict) or result.get('code') != 200:
+                  raise RuntimeError('Bark did not confirm successful delivery')
+              print('Diary reminder sent successfully.')
+
+          try:
+              run()
+          except RuntimeError as error:
+              print(str(error), file=sys.stderr)
+              sys.exit(1)
