@@ -94,28 +94,8 @@ jobs:
                   print('Today already has an entry. No reminder sent.')
                   return
 
-              previous = query({
-                  'select': 'entry_data', 'entry_date': 'lt.' + today,
-                  'order': 'entry_date.desc', 'limit': '1',
-              })
-              tasks = []
-              if previous:
-                  entry = previous[0].get('entry_data')
-                  if isinstance(entry, list) and len(entry) > 3:
-                      tasks = entry[3]
-              if isinstance(tasks, str):
-                  tasks = [{'text': text.strip(), 'done': False}
-                           for text in tasks.replace('、', '\n').splitlines() if text.strip()]
-              if not isinstance(tasks, list):
-                  tasks = []
-              pending = [task['text'].strip() for task in tasks
-                         if isinstance(task, dict) and not task.get('done')
-                         and isinstance(task.get('text'), str) and task['text'].strip()]
-              body = '花三分鐘記下今天的一點進步，忙的話只寫一件明天想試的小行動也可以。'
-              if pending:
-                  body += '\n上一篇想試的小行動：' + '、'.join(pending)[:200]
               result = request_json('Bark push', config['BARK_URL'], {'Content-Type': 'application/json'}, {
-                  'title': '每天進步一點', 'body': body,
+                  'title': '每天進步一點', 'body': '今天還沒寫日記',
                   'url': 'https://yuchi0423.github.io/diary/',
               })
               if not isinstance(result, dict) or result.get('code') != 200:
