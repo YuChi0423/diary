@@ -2,7 +2,7 @@ name: 每天進步一點日記提醒
 
 on:
   schedule:
-    - cron: '0 14 * * *'
+    - cron: '0 13 * * *'
   workflow_dispatch:
     inputs:
       diagnostic_only:
