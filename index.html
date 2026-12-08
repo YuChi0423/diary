@@ -2,9 +2,10 @@
 <html lang="zh-Hant">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>每天進步一點｜私人日記（雲端版）</title>
 <link rel="icon" type="image/png" sizes="512x512" href="./diary-icon.png">
 <link rel="apple-touch-icon" sizes="180x180" href="./apple-touch-icon.png">
+<link rel="stylesheet" href="weekly-growth.css">
+<title>每天進步一點｜私人日記（雲端版）</title>
 <style>
 :root{color-scheme:light;--ink:#223d33;--muted:#52695e;--line:#d4dfd6;--paper:#fffefa;--accent:#285943}
 *{box-sizing:border-box}body{margin:0;background:#f0f4ee;color:var(--ink);font:16px/1.6 system-ui,sans-serif}main{max-width:760px;margin:auto;padding:42px 18px}header{margin-bottom:24px}h1{font-size:clamp(32px,7vw,48px);line-height:1.12;margin:8px 0 12px;letter-spacing:-.035em}h2{font-size:21px;margin:0 0 14px}.eyebrow{font-size:13px;font-weight:700;letter-spacing:.15em;color:var(--accent)}p{margin:0;color:var(--muted)}form,section{background:var(--paper);padding:clamp(18px,4vw,32px);border:1px solid var(--line);border-radius:18px;margin-bottom:16px}label{display:block;font-weight:650;margin-top:16px}small{display:block;color:var(--muted);font-weight:400}textarea,input,button{font:inherit;color:inherit}textarea,input{border:1px solid #9db2a4;border-radius:9px;background:white;padding:9px 12px}textarea{display:block;width:100%;min-height:72px;resize:vertical;margin-top:6px}button{cursor:pointer;border:1px solid #9db2a4;background:white;border-radius:9px;padding:8px 14px}button.primary{background:var(--accent);color:white;border-color:var(--accent);font-weight:650}.row{display:flex;align-items:center;gap:10px;flex-wrap:wrap}.row label{margin:0}.actions{margin-top:18px}#status{min-height:1.6em;margin-top:8px}ul{list-style:none;margin:0;padding:0}li+li{margin-top:6px}li button{width:100%;text-align:left;overflow-wrap:anywhere}footer{font-size:14px;color:var(--muted)}:focus-visible{outline:3px solid #597e69;outline-offset:2px}
@@ -54,6 +55,7 @@ h1,.book h2{font-family:"Songti TC","Noto Serif TC",serif}
 [hidden]{display:none !important}
 </style>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script src="weekly-growth.js"></script>
 <main>
 <header>
 <div class="eyebrow">私人日記 · 每天三分鐘</div>
@@ -63,7 +65,7 @@ h1,.book h2{font-family:"Songti TC","Noto Serif TC",serif}
 
 <div class="auth-bar" id="session-bar" hidden>
   <span id="session-email"></span>
-  <button type="button" id="logout-btn">登出</button>
+  <div class="row"><button type="button" id="clear-drafts">清除此裝置草稿</button><button type="button" id="logout-btn">登出</button></div>
 </div>
 
 <section class="auth-box" id="auth-section">
@@ -82,6 +84,11 @@ h1,.book h2{font-family:"Songti TC","Noto Serif TC",serif}
 </section>
 
 <div id="app-content" hidden>
+  <nav class="diary-navigation" aria-label="日記功能">
+    <button type="button" id="nav-diary" aria-current="page">每日 Diary</button>
+    <button type="button" id="nav-weekly">Weekly Growth｜每週自我成長</button>
+  </nav>
+  <div id="diary-view">
   <div class="book">
     <article class="previous-page" aria-labelledby="previous-date">
       <p class="page-tag">左頁 · 上一篇日記</p>
@@ -104,6 +111,8 @@ h1,.book h2{font-family:"Songti TC","Noto Serif TC",serif}
       <label for="progress">4. 今天有哪件事做得還不錯、學到或認識什麼新東西？</label>
       <textarea id="progress"></textarea>
       <div class="row actions"><button class="primary" id="save-btn">儲存這一天</button><button type="button" id="remove" hidden>刪除這一天</button></div>
+      <p id="draft-status" role="status"></p>
+      <section id="draft-conflict" hidden aria-label="草稿版本比較"></section>
       <p id="status" role="status"></p>
     </form>
   </div>
@@ -112,7 +121,9 @@ h1,.book h2{font-family:"Songti TC","Noto Serif TC",serif}
     <p id="empty">儲存第一篇後，就能在這裡回看。</p>
     <ul id="history"></ul>
   </section>
-  <footer>日記已同步至 Supabase 雲端。可在電腦、手機與平板登入同一帳號使用。</footer>
+  </div>
+  <div id="weekly-view" hidden aria-label="每週自我成長"></div>
+  <footer>草稿只保存在此瀏覽器，並未加密。手動儲存成功後才同步至雲端。登出會保留草稿，可使用「清除此裝置草稿」清除目前帳號的本機副本。</footer>
 </div>
 </main>
 <script>
@@ -131,13 +142,150 @@ let currentUser = null;
 let entriesCache = {};
 let activeDay;
 let baseline;
+let sessionEpoch = 0;
+let authTicket = 0;
+let navigationEpoch = 0;
+let editorReady = false;
+let currentDraft = null;
+let draftWrite = Promise.resolve();
+let draftError = false;
+let clearingDrafts = false;
+let cloudVersions = {};
+const pendingDays = new Set();
+const projectId = new URL(SUPABASE_URL).hostname;
+const writerId = crypto.randomUUID();
+const clone = value => JSON.parse(JSON.stringify(value));
+const draftNotice = byId('draft-status');
+const draftChannel = typeof BroadcastChannel === 'function' ? new BroadcastChannel('daily-progress-drafts-v1') : null;
+let draftDatabase;
+const showDiary = () => {
+  byId('diary-view').hidden = false;
+  byId('weekly-view').hidden = true;
+  byId('nav-diary').setAttribute('aria-current', 'page');
+  byId('nav-weekly').setAttribute('aria-current', 'false');
+};
+const weeklyGrowth = typeof window.createWeeklyGrowth === 'function' ? window.createWeeklyGrowth({
+  sb, project: projectId, getDiaries: () => entriesCache,
+  openDiary: day => switchDay(day), showDiary
+}) : null;
+byId('nav-diary').onclick = showDiary;
+byId('nav-weekly').onclick = () => {
+  persistDraft();
+  byId('diary-view').hidden = true;
+  byId('weekly-view').hidden = false;
+  byId('nav-diary').setAttribute('aria-current', 'false');
+  byId('nav-weekly').setAttribute('aria-current', 'page');
+  weeklyGrowth?.refreshDiaries();
+};
+
+function database() {
+  if (!draftDatabase) draftDatabase = new Promise((resolve, reject) => {
+    const request = indexedDB.open('daily-progress-drafts-v1', 1);
+    request.onupgradeneeded = () => request.result.createObjectStore('drafts', {keyPath: 'id'});
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(new Error('Draft storage unavailable'));
+  });
+  return draftDatabase;
+}
+
+async function draftTransaction(mode, work) {
+  const db = await database();
+  return new Promise((resolve, reject) => {
+    const transaction = db.transaction('drafts', mode);
+    let result;
+    transaction.oncomplete = () => resolve(result);
+    transaction.onerror = transaction.onabort = () => reject(new Error('Draft storage failed'));
+    work(transaction.objectStore('drafts'), value => { result = value; });
+  });
+}
+
+function draftScope(userId, day) {
+  return [projectId, userId, day].join('|');
+}
+
+function isCurrent(context) {
+  return currentUser?.id === context.userId && sessionEpoch === context.epoch;
+}
+
+function context() {
+  return {userId: currentUser.id, epoch: sessionEpoch, day: activeDay};
+}
+
+function setEditorReady(ready) {
+  editorReady = ready;
+  fields.forEach(id => { byId(id).disabled = !ready; });
+  byId('feeling-mode').disabled = !ready;
+  byId('add-task').disabled = !ready;
+  byId('save-btn').disabled = !ready || pendingDays.has(draftScope(currentUser?.id, activeDay));
+  byId('remove').disabled = !ready || pendingDays.has(draftScope(currentUser?.id, activeDay));
+  Array.from(byId('tasks').children).forEach(row => Array.from(row.children).forEach(child => { child.disabled = !ready; }));
+}
+
+function validDraft(record) {
+  return record?.schema === 1 && typeof record.id === 'string' &&
+    typeof record.project === 'string' && typeof record.userId === 'string' &&
+    typeof record.day === 'string' && typeof record.updatedAt === 'string' &&
+    !Number.isNaN(Date.parse(record.updatedAt)) && typeof record.revision === 'string' &&
+    Array.isArray(record.data) && record.data.length === 5 &&
+    record.data.slice(0, 3).every(value => typeof value === 'string') &&
+    Array.isArray(record.data[3]) && record.data[3].every(task => typeof task?.text === 'string' && typeof task.done === 'boolean') &&
+    ['reflect', 'complain', 'other'].includes(record.data[4]);
+}
+
+async function draftsFor(userId, day) {
+  return draftTransaction('readonly', (store, done) => {
+    const request = store.getAll();
+    request.onsuccess = () => {
+      const records = request.result.filter(record => record.project === projectId && record.userId === userId && record.day === day);
+      if (records.some(record => !validDraft(record))) { done({corrupt: true, records: []}); return; }
+      done({corrupt: false, records: records.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))});
+    };
+  });
+}
+
+function persistDraft(force = false) {
+  if (!currentUser || !editorReady) return draftWrite;
+  const data = draft();
+  if (!force && JSON.stringify(data) === baseline && !currentDraft) return draftWrite;
+  if (!draftError && currentDraft && JSON.stringify(data) === JSON.stringify(currentDraft.data)) return draftWrite;
+  const owner = context();
+  const record = {
+    schema: 1, project: projectId, userId: owner.userId, day: owner.day,
+    id: draftScope(owner.userId, owner.day) + '|' + writerId,
+    revision: crypto.randomUUID(), updatedAt: new Date().toISOString(), data: clone(data),
+  };
+  currentDraft = record;
+  draftWrite = draftWrite.catch(() => {}).then(() => draftTransaction('readwrite', store => store.put(record))).then(() => {
+    draftChannel?.postMessage({project: projectId, userId: owner.userId, day: owner.day, revision: record.revision});
+    if (isCurrent(owner) && activeDay === owner.day && currentDraft?.revision === record.revision) {
+      draftError = false;
+      draftNotice.textContent = '草稿已保存在此裝置，尚未同步';
+    }
+  }).catch(() => {
+    if (isCurrent(owner) && activeDay === owner.day) {
+      draftError = true;
+      draftNotice.textContent = '此裝置無法保存草稿，請先複製內容或手動儲存。';
+    }
+  });
+  return draftWrite;
+}
+
+async function removeSyncedDraft(record) {
+  if (!record) return;
+  await draftTransaction('readwrite', store => {
+    const request = store.get(record.id);
+    request.onsuccess = () => {
+      if (request.result?.revision === record.revision) store.delete(record.id);
+    };
+  });
+}
 
 function today() {
   return new Intl.DateTimeFormat('sv-SE', {timeZone: 'Asia/Taipei'}).format(new Date());
 }
 
 function tasksFrom(value) {
-  if (Array.isArray(value)) return value;
+  if (Array.isArray(value)) return clone(value);
   return (value ?? '').split(/[、\n]+/).map(text => text.trim()).filter(Boolean)
     .map(text => ({text, done: false}));
 }
@@ -166,6 +314,7 @@ function addTask(task = {text: '', done: false}) {
   remove.setAttribute('aria-label', '移除這項待辦');
   remove.onclick = () => {
     row.remove();
+    persistDraft();
     byId('add-task').focus();
   };
   row.append(checkbox, text, remove);
@@ -175,31 +324,33 @@ function addTask(task = {text: '', done: false}) {
 
 function draft() {
   const tasks = Array.from(byId('tasks').children, row => ({
-    text: row.children[1].value.trim(),
+    text: row.children[1].value,
     done: row.children[0].checked,
-  })).filter(task => task.text);
+  }));
   return [...fields.map(id => byId(id).value), tasks, byId('feeling-mode').value];
 }
 
-async function fetchEntriesFromCloud() {
+async function fetchEntriesFromCloud(userId) {
   const {data, error} = await sb
     .from('diaries')
-    .select('entry_date, entry_data')
+    .select('entry_date, entry_data, updated_at')
+    .eq('user_id', userId)
     .order('entry_date', {ascending: false});
   if (error) throw error;
   const map = {};
+  const versions = {};
   for (const row of data ?? []) {
     map[row.entry_date] = row.entry_data;
+    versions[row.entry_date] = row.updated_at ?? '未提供更新時間';
   }
-  entriesCache = map;
-  return entriesCache;
+  return {entries: map, versions};
 }
 
-async function upsertEntryToCloud(day, entryData) {
+async function upsertEntryToCloud(day, entryData, userId = currentUser.id) {
   const {error} = await sb
     .from('diaries')
     .upsert({
-      user_id: currentUser.id,
+      user_id: userId,
       entry_date: day,
       entry_data: entryData,
       updated_at: new Date().toISOString()
@@ -207,11 +358,11 @@ async function upsertEntryToCloud(day, entryData) {
   if (error) throw error;
 }
 
-async function deleteEntryFromCloud(day) {
+async function deleteEntryFromCloud(day, userId) {
   const {error} = await sb
     .from('diaries')
     .delete()
-    .eq('user_id', currentUser.id)
+    .eq('user_id', userId)
     .eq('entry_date', day);
   if (error) throw error;
 }
@@ -225,8 +376,14 @@ function renderPreviousTasks(answer, day, tasks) {
     const text = document.createElement('span');
     text.textContent = task.text;
     checkbox.onchange = async () => {
+      if (!currentUser) return;
+      const owner = {...context(), day, viewedDay: activeDay};
+      const operationKey = draftScope(owner.userId, day);
       const notice = byId('previous-status');
       const prevDone = task.done;
+      if (pendingDays.has(operationKey)) { checkbox.checked = prevDone; return; }
+      pendingDays.add(operationKey);
+      checkbox.disabled = true;
       try {
         const current = tasksFrom(entriesCache[day]?.[3]);
         if (current[index]?.text !== task.text) {
@@ -235,13 +392,19 @@ function renderPreviousTasks(answer, day, tasks) {
         current[index].done = checkbox.checked;
         const updatedEntry = [...entriesCache[day]];
         updatedEntry[3] = current;
-        await upsertEntryToCloud(day, updatedEntry);
+        await upsertEntryToCloud(day, updatedEntry, owner.userId);
+        if (!isCurrent(owner)) return;
         entriesCache[day] = updatedEntry;
+        cloudVersions[day] = new Date().toISOString();
         task.done = checkbox.checked;
-        notice.textContent = '已同步更新待辦進度。';
+        refreshReadOnly();
+        if (activeDay === owner.viewedDay) notice.textContent = '已同步更新待辦進度。';
       } catch {
         checkbox.checked = prevDone;
-        notice.textContent = '無法同步待辦，請檢查網路後再試。';
+        if (isCurrent(owner) && activeDay === owner.viewedDay) notice.textContent = '無法同步待辦，請檢查網路後再試。';
+      } finally {
+        pendingDays.delete(operationKey);
+        checkbox.disabled = false;
       }
     };
     label.append(checkbox, text);
@@ -259,7 +422,7 @@ function renderHistory(entries) {
     const excerpt = entries[day].slice(0, 3).find(Boolean) ?? tasksFrom(entries[day][3])[0]?.text;
     button.textContent = day + (excerpt ? '　' + Array.from(excerpt).slice(0, 36).join('') : '');
     button.onclick = () => {
-      if (switchDay(day)) date.focus();
+      switchDay(day).then(changed => { if (changed) date.focus(); });
     };
     item.append(button);
     return item;
@@ -290,33 +453,156 @@ function renderPrevious(day, entries) {
   });
 }
 
-function load(day, entries) {
+function refreshReadOnly() {
+  weeklyGrowth?.refreshDiaries();
+  if (!currentUser || !activeDay) return;
+  renderPrevious(activeDay, entriesCache);
+  renderHistory(entriesCache);
+}
+
+function fillEditor(day, entry) {
   activeDay = date.value = day;
-  const feelingMode = entries[day]?.[4];
+  const feelingMode = entry?.[4];
   byId('feeling-mode').value = ['complain', 'other'].includes(feelingMode) ? feelingMode : 'reflect';
-  fields.forEach((id, i) => { byId(id).value = entries[day]?.[i] ?? ''; });
-  const tasks = tasksFrom(entries[day]?.[3]);
+  fields.forEach((id, i) => { byId(id).value = entry?.[i] ?? ''; });
+  const tasks = tasksFrom(entry?.[3]);
   byId('tasks').replaceChildren();
   if (tasks.length) tasks.forEach(addTask);
   else addTask();
   baseline = JSON.stringify(draft());
-  byId('remove').hidden = !Object.hasOwn(entries, day);
+  byId('remove').hidden = !Object.hasOwn(entriesCache, day);
   byId('writing-page').textContent = day === today() ? '右頁 · 今天的日記' : '右頁 · 編輯日記';
-  renderPrevious(day, entries);
-  renderHistory(entries);
+  renderPrevious(day, entriesCache);
+  renderHistory(entriesCache);
 }
 
-function switchDay(day) {
+function clearVisibleEditor() {
+  fields.forEach(id => { byId(id).value = ''; });
+  byId('tasks').replaceChildren();
+  byId('previous-entry').replaceChildren();
+  byId('history').replaceChildren();
+  byId('previous-date').textContent = '過往的一頁';
+  byId('draft-conflict').replaceChildren();
+  byId('draft-conflict').hidden = true;
+  byId('feeling-mode').value = 'reflect';
+  status.textContent = '';
+  draftNotice.textContent = '';
+  currentDraft = null;
+  baseline = undefined;
+  setEditorReady(false);
+}
+
+function entryDescription(entry) {
+  const names = ['感受', '反思', '進步', '待辦', '題型'];
+  return names.map((name, index) => name + '：' +
+    (index === 3 ? tasksFrom(entry?.[index]).map(task => (task.done ? '☑ ' : '☐ ') + task.text).join('\n')
+      : entry?.[index] ?? '')).join('\n\n');
+}
+
+function showDraftChoices(owner, records) {
+  const navigation = navigationEpoch;
+  const panel = byId('draft-conflict');
+  panel.replaceChildren();
+  panel.hidden = false;
+  const heading = document.createElement('h2');
+  heading.textContent = owner.day + ' · 請選擇要恢復的版本';
+  const help = document.createElement('p');
+  help.textContent = '本機與雲端內容不同。請比較下列內容；選擇只載入編輯區，按「儲存」才會同步。其他本機版本會保留。';
+  panel.append(heading, help);
+  function choice(title, entry, record) {
+    const block = document.createElement('div');
+    const label = document.createElement('p');
+    label.textContent = title;
+    const details = document.createElement('pre');
+    details.style.whiteSpace = 'pre-wrap';
+    details.style.overflowWrap = 'anywhere';
+    details.textContent = entryDescription(entry);
+    if (record) {
+      const changed = ['感受', '反思', '進步', '待辦', '題型'].filter((_name, index) =>
+        JSON.stringify(entry?.[index]) !== JSON.stringify(entriesCache[owner.day]?.[index]));
+      details.textContent = '與雲端不同的欄位：' + (changed.join('、') || '內容相同') + '\n\n' + details.textContent;
+    }
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.textContent = record ? '恢復這份本機草稿' : '使用這份雲端內容';
+    button.onclick = () => {
+      if (!isCurrent(owner) || activeDay !== owner.day || navigation !== navigationEpoch) return;
+      fillEditor(owner.day, entry);
+      currentDraft = record ? clone(record) : null;
+      panel.hidden = true;
+      panel.replaceChildren();
+      setEditorReady(true);
+      byId('feeling').focus();
+      draftNotice.textContent = record ? '草稿已保存在此裝置，尚未同步' : '已載入雲端內容；其他本機草稿仍保留於此裝置。';
+    };
+    block.append(label, details, button);
+    panel.append(block);
+  }
+  choice('雲端 · 更新時間／版本：' + (cloudVersions[owner.day] ?? '尚無雲端紀錄'), entriesCache[owner.day], null);
+  for (const record of records) {
+    choice('本機 · 修訂時間：' + record.updatedAt + ' · 版本：' + record.revision, record.data, record);
+  }
+}
+
+async function load(day, entries = entriesCache) {
+  const owner = {...context(), day};
+  const navigation = ++navigationEpoch;
+  entriesCache = entries;
+  currentDraft = null;
+  draftError = false;
+  draftNotice.textContent = '';
+  byId('draft-conflict').hidden = true;
+  fillEditor(day, entries[day]);
+  setEditorReady(false);
+  try {
+    const result = await draftsFor(owner.userId, day);
+    if (!isCurrent(owner) || navigation !== navigationEpoch) return;
+    if (result.corrupt) throw new Error('Corrupt draft');
+    const records = result.records;
+    const cloud = entries[day];
+    if (records.length && (records.length > 1 || cloud && JSON.stringify(records[0].data) !== JSON.stringify(cloud))) {
+      showDraftChoices(owner, records);
+      return;
+    }
+    if (records.length) {
+      fillEditor(day, records[0].data);
+      currentDraft = records[0];
+      draftNotice.textContent = '草稿已保存在此裝置，尚未同步';
+    }
+    setEditorReady(true);
+  } catch {
+    if (!isCurrent(owner) || navigation !== navigationEpoch) return;
+    draftError = true;
+    draftNotice.textContent = '此裝置草稿無法讀取或格式損壞，原副本已保留。請先複製內容或手動儲存。';
+    setEditorReady(true);
+  }
+}
+
+async function switchDay(day) {
   date.value = activeDay;
+  if (clearingDrafts) return false;
   if (!day || day === activeDay) return false;
-  if (JSON.stringify(draft()) !== baseline &&
-      !confirm('這一天有尚未儲存的文字。要離開嗎？')) return false;
-  load(day, entriesCache);
+  const owner = context();
+  await persistDraft();
+  if (!isCurrent(owner)) return false;
+  if (draftError && !confirm('本機草稿尚未安全保存，離開可能遺失內容。仍要切換日期嗎？')) return false;
+  await load(day, entriesCache);
   status.textContent = '';
   return true;
 }
 
-byId('add-task').onclick = () => addTask().focus();
+byId('add-task').onclick = () => { addTask().focus(); persistDraft(); };
+form.addEventListener('input', event => { if (event.target !== date) persistDraft(); });
+form.addEventListener('change', event => { if (event.target !== date) persistDraft(); });
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') persistDraft(); });
+window.addEventListener('pagehide', () => { persistDraft(); });
+window.addEventListener('beforeunload', event => {
+  if (draftError || currentDraft && JSON.stringify(draft()) !== baseline) {
+    persistDraft();
+    event.preventDefault();
+    event.returnValue = '';
+  }
+});
 date.onchange = () => switchDay(date.value);
 byId('today').onclick = () => switchDay(today());
 
@@ -326,39 +612,77 @@ form.onsubmit = async event => {
     status.textContent = '請先登入後再儲存。';
     return;
   }
-  const [feeling, control, progress, tasks, feelingMode] = draft();
-  const notes = [feeling.trim(), control.trim(), progress.trim()];
-  if (!notes.some(Boolean) && !tasks.length) {
+  if (!editorReady) return;
+  const owner = context();
+  const operationKey = draftScope(owner.userId, owner.day);
+  if (pendingDays.has(operationKey)) return;
+  const newEntry = clone(draft());
+  if (!newEntry.slice(0, 3).some(value => value.trim()) && !newEntry[3].some(task => task.text.trim())) {
     status.textContent = '先寫下一句，再儲存。';
     return;
   }
+  persistDraft();
+  const submittedDraft = currentDraft ? clone(currentDraft) : null;
+  const submittedRevision = submittedDraft?.revision;
+  const writeAtSubmission = draftWrite;
+  pendingDays.add(operationKey);
   const saveBtn = byId('save-btn');
   saveBtn.disabled = true;
-  status.textContent = '正在同步到雲端…';
+  status.textContent = '正在同步 ' + owner.day + ' 到雲端…';
   try {
-    const newEntry = [...notes, tasks, feelingMode];
-    await upsertEntryToCloud(activeDay, newEntry);
-    entriesCache[activeDay] = newEntry;
-    load(activeDay, entriesCache);
-    status.textContent = '已同步儲存 ' + activeDay + ' 的日記。';
-  } catch (err) {
-    status.textContent = '雲端儲存失敗：' + (err?.message ?? '請檢查連線或權限設定');
+    await writeAtSubmission;
+    if (!isCurrent(owner)) return;
+    await upsertEntryToCloud(owner.day, newEntry, owner.userId);
+    if (!isCurrent(owner)) return;
+    entriesCache[owner.day] = newEntry;
+    cloudVersions[owner.day] = new Date().toISOString();
+    refreshReadOnly();
+    await removeSyncedDraft(submittedDraft);
+    if (!isCurrent(owner)) return;
+    if (activeDay === owner.day) {
+      if (currentDraft?.revision === submittedRevision && JSON.stringify(draft()) === JSON.stringify(newEntry)) {
+        currentDraft = null;
+        baseline = JSON.stringify(newEntry);
+        draftNotice.textContent = '';
+      }
+      byId('remove').hidden = false;
+      status.textContent = '已同步儲存 ' + owner.day + ' 的送出版本。';
+    }
+  } catch {
+    if (isCurrent(owner) && activeDay === owner.day) status.textContent = '雲端儲存或草稿清理失敗，請保留目前內容並重試。';
   } finally {
-    saveBtn.disabled = false;
+    pendingDays.delete(operationKey);
+    if (isCurrent(owner)) setEditorReady(editorReady);
   }
 };
 
 byId('remove').onclick = async () => {
-  if (!currentUser) return;
+  if (!currentUser || !editorReady) return;
+  const owner = context();
+  const operationKey = draftScope(owner.userId, owner.day);
+  if (pendingDays.has(operationKey)) return;
   if (!confirm('要刪除 ' + activeDay + ' 的日記嗎？')) return;
+  persistDraft(true);
+  pendingDays.add(operationKey);
+  setEditorReady(true);
   status.textContent = '正在從雲端刪除…';
   try {
-    await deleteEntryFromCloud(activeDay);
-    delete entriesCache[activeDay];
-    load(activeDay, entriesCache);
-    status.textContent = '已刪除 ' + activeDay + ' 的日記。';
-  } catch (err) {
-    status.textContent = '刪除失敗：' + (err?.message ?? '請稍後再試');
+    await draftWrite;
+    if (!isCurrent(owner)) return;
+    await deleteEntryFromCloud(owner.day, owner.userId);
+    if (!isCurrent(owner)) return;
+    delete entriesCache[owner.day];
+    delete cloudVersions[owner.day];
+    refreshReadOnly();
+    if (activeDay === owner.day) {
+      byId('remove').hidden = true;
+      status.textContent = '已刪除 ' + owner.day + ' 的雲端日記，本機草稿保留。';
+    }
+  } catch {
+    if (isCurrent(owner) && activeDay === owner.day) status.textContent = '刪除失敗，本機內容保留，請稍後再試。';
+  } finally {
+    pendingDays.delete(operationKey);
+    if (isCurrent(owner)) setEditorReady(editorReady);
   }
 };
 
@@ -382,39 +706,152 @@ byId('login-form').onsubmit = async event => {
 };
 
 byId('logout-btn').onclick = async () => {
-  await sb.auth.signOut();
+  const owner = currentUser && context();
+  ++authTicket;
+  const saving = persistDraft();
+  const weeklySaving = weeklyGrowth ? weeklyGrowth.prepareLogout() : Promise.resolve(true);
+  setEditorReady(false);
+  byId('app-content').hidden = true;
+  await saving;
+  const weeklySaved = await weeklySaving;
+  if (!owner || !isCurrent(owner)) return;
+  if ((draftError || !weeklySaved) && !confirm('日記或每週草稿尚未保存在裝置。請先複製內容；仍要登出嗎？')) {
+    byId('app-content').hidden = false;
+    setEditorReady(true);
+    return;
+  }
+  ++sessionEpoch;
+  ++navigationEpoch;
+  currentUser = null;
+  weeklyGrowth?.setUser(null);
+  entriesCache = {};
+  cloudVersions = {};
+  clearVisibleEditor();
+  byId('app-content').hidden = true;
+  byId('session-bar').hidden = true;
+  byId('session-email').textContent = '';
+  byId('auth-section').hidden = false;
+  try {
+    const {error} = await sb.auth.signOut();
+    if (error) throw error;
+  } catch {
+    byId('auth-msg').textContent = '登出尚未完成，請檢查連線後重試。此裝置草稿仍保留。';
+  }
+};
+
+if (draftChannel) draftChannel.onmessage = event => {
+  const message = event.data;
+  if (!currentUser || message?.project !== projectId || message.userId !== currentUser.id || message.day !== activeDay) return;
+  const panel = byId('draft-conflict');
+  if (!panel.hidden) return;
+  const notice = document.createElement('p');
+  notice.textContent = '另一個分頁有本機草稿更新。目前文字已保留，請比較版本後再決定。';
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.textContent = '比較其他分頁草稿';
+  button.onclick = async () => {
+    const owner = context();
+    await persistDraft();
+    if (isCurrent(owner) && activeDay === owner.day && !draftError) await load(owner.day);
+  };
+  panel.replaceChildren(notice, button);
+  panel.hidden = false;
 };
 
 async function syncSession(session) {
-  currentUser = session?.user ?? null;
+  const nextUser = session?.user ?? null;
+  if (currentUser?.id && currentUser.id === nextUser?.id) {
+    currentUser = nextUser;
+    byId('session-email').textContent = '已登入：' + currentUser.email;
+    return;
+  }
+  const savingDraft = persistDraft();
+  ++sessionEpoch;
+  ++navigationEpoch;
+  currentUser = nextUser;
+  entriesCache = {};
+  cloudVersions = {};
+  weeklyGrowth?.setUser(nextUser);
+  activeDay = undefined;
+  clearVisibleEditor();
   if (!currentUser) {
     byId('session-bar').hidden = true;
     byId('auth-section').hidden = false;
     byId('app-content').hidden = true;
-    entriesCache = {};
+    byId('session-email').textContent = '';
     return;
   }
+  const owner = context();
   byId('session-bar').hidden = false;
   byId('session-email').textContent = '已登入：' + currentUser.email;
   byId('auth-section').hidden = true;
   byId('app-content').hidden = false;
   status.textContent = '正在載入雲端日記…';
   try {
-    const entries = await fetchEntriesFromCloud();
-    load(activeDay || today(), entries);
-    status.textContent = '';
-  } catch (err) {
-    load(activeDay || today(), {});
-    status.textContent = '無法讀取雲端日記：' + (err?.message ?? '請確認資料表與 RLS 設定');
+    await savingDraft;
+    if (!isCurrent(owner)) return;
+    const result = await fetchEntriesFromCloud(owner.userId);
+    if (!isCurrent(owner)) return;
+    entriesCache = result.entries;
+    cloudVersions = result.versions;
+    await load(today());
+    if (isCurrent(owner)) status.textContent = '';
+  } catch {
+    if (!isCurrent(owner)) return;
+    await load(today(), {});
+    if (isCurrent(owner)) status.textContent = '無法讀取雲端日記；本機草稿仍可恢復，請檢查連線。';
   }
 }
 
+byId('clear-drafts').onclick = async () => {
+  if (!currentUser || clearingDrafts) return;
+  const owner = context();
+  if (!confirm('清除此裝置中目前帳號的所有日記及每週草稿？草稿未加密，此操作不會刪除雲端紀錄。請先確認需要保留的內容已手動儲存。')) return;
+  clearingDrafts = true;
+  date.disabled = true;
+  setEditorReady(false);
+  try {
+    await draftWrite;
+    if (!isCurrent(owner)) return;
+    await weeklyGrowth?.clearDrafts();
+    if (!isCurrent(owner)) return;
+    await draftTransaction('readwrite', store => {
+      const request = store.getAll();
+      request.onsuccess = () => request.result.forEach(record => {
+        if (record.project === projectId && record.userId === owner.userId) store.delete(record.id);
+      });
+    });
+    if (!isCurrent(owner)) return;
+    currentDraft = null;
+    baseline = JSON.stringify(draft());
+    byId('draft-conflict').hidden = true;
+    byId('draft-conflict').replaceChildren();
+    draftError = false;
+    draftNotice.textContent = '已清除此裝置中目前帳號的草稿。畫面文字仍保留，修改後會建立新草稿。';
+  } catch {
+    if (isCurrent(owner)) draftNotice.textContent = '清除草稿失敗，原副本保留。';
+  } finally {
+    clearingDrafts = false;
+    date.disabled = false;
+    if (isCurrent(owner)) setEditorReady(true);
+  }
+};
+
+let authEventSeen = false;
 sb.auth.onAuthStateChange((_event, session) => {
-  syncSession(session);
+  authEventSeen = true;
+  const ticket = ++authTicket;
+  setTimeout(() => { if (ticket === authTicket) syncSession(session); }, 0);
 });
 
 sb.auth.getSession().then(({data}) => {
-  syncSession(data?.session ?? null);
+  if (!authEventSeen) syncSession(data?.session ?? null);
 });
+
+if (window.__DIARY_TEST__) window.diaryTest = {
+  syncSession, switchDay, persistDraft,
+  idle: () => draftWrite,
+  state: () => ({userId: currentUser?.id, sessionEpoch, activeDay, editorReady, currentDraft: clone(currentDraft), entriesCache: clone(entriesCache)}),
+};
 </script>
 </html>
