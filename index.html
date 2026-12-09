@@ -60,7 +60,7 @@ h1,.book h2{font-family:"Songti TC","Noto Serif TC",serif}
 <header>
 <div class="eyebrow">私人日記 · 每天三分鐘</div>
 <h1>每天進步一點</h1>
-<p>寫下真實的感受，再找一件明天做得到的小事。</p>
+<p>寫下真實的感受，再找一件今天做得到的小事。</p>
 </header>
 
 <div class="auth-bar" id="session-bar" hidden>
@@ -100,7 +100,7 @@ h1,.book h2{font-family:"Songti TC","Noto Serif TC",serif}
     <form id="journal">
       <p class="page-tag" id="writing-page">右頁 · 今天的日記</p>
       <div class="row"><label for="day">日記日期</label><input id="day" type="date" required><button type="button" id="today">回到今天</button></div>
-      <label id="tasks-title">1. 明天我想試哪個小行動？<small>一格寫一件事，完成後可以回來打勾。</small></label>
+      <label id="tasks-title">1. 今天我想試哪個小行動？<small>一格寫一件事，完成後打勾，再按『儲存這一天』。</small></label>
       <div id="tasks" role="group" aria-labelledby="tasks-title"></div>
       <button type="button" id="add-task">＋ 新增待辦</button>
       <label for="feeling-mode">2. 今天想記錄哪一種感受？</label>
@@ -136,7 +136,7 @@ const form = byId('journal');
 const date = byId('day');
 const fields = ['feeling', 'control', 'progress'];
 const status = byId('status');
-const previousLabels = ['不想繼續抱怨的事', '學到的事與反思', '做得不錯或新認識的事', '明天想試的小行動'];
+const previousLabels = ['不想繼續抱怨的事', '學到的事與反思', '做得不錯或新認識的事', '小行動紀錄'];
 
 let currentUser = null;
 let entriesCache = {};
