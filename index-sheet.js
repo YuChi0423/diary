@@ -1,0 +1,270 @@
+/* Local category adapter. It never writes to Supabase or moves existing diaries. */
+(() => {
+  'use strict';
+  const palette = ['#AEDFE7','#79D0DE','#5CB4EC','#DEA2DC','#CC84C5','#EC6AA4','#EB8293','#F5A495','#FCD19E','#F7ECAE','#9DE19B','#B83590'];
+  const tints = ['#EFF8FA','#ECF7F9','#EDF6FD','#FBF3FA','#F8F0F7','#FDF2F7','#FDF3F4','#FEF5F3','#FEF8F0','#FEFCF4','#F2FAF2','#F9F0F6'];
+  const TABS_CONFIG = Object.freeze(palette.map((accentColor, index) => Object.freeze({
+    id: String(index + 1).padStart(2, '0'), title: '', accentColor,
+    tintBg: tints[index],
+    textColor: index === 11 ? '#FFFFFF' : '#394148',
+  })));
+  const PREFIX = 'diary-index-sheet-v1';
+  const fresh = () => ({note:'', reflection:'', tasks:[]});
+  const validData = data => data && typeof data.note === 'string' && typeof data.reflection === 'string' && Array.isArray(data.tasks) && data.tasks.every(task => typeof task?.text === 'string' && typeof task.done === 'boolean');
+  const keyFor = (project, user, tab, day) => [PREFIX, project, user, tab, day].map(encodeURIComponent).join('|');
+  const weekDates = day => {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(day ?? '')) return [];
+    const date = new Date(day + 'T12:00:00Z');
+    if (!Number.isFinite(date.getTime()) || date.toISOString().slice(0,10) !== day) return [];
+    date.setUTCDate(date.getUTCDate() - (date.getUTCDay() + 6) % 7);
+    return Array.from({length:7}, (_, i) => { const d = new Date(date); d.setUTCDate(d.getUTCDate() + i); return d.toISOString().slice(0,10); });
+  };
+  window.TABS_CONFIG = TABS_CONFIG;
+  window.IndexSheetUtils = {keyFor, weekDates, validData};
+  function init() {
+    const bridge = window.diarySheetBridge;
+    if (!bridge || !document.getElementById('index-tabs')) return;
+    const $ = id => document.getElementById(id);
+    const root = $('diary-view'), title = $('category-title'), date = $('day');
+    const local = $('local-notebook-panel'), cloud = $('cloud-diary-panel');
+    let userId = null, project = bridge.state().projectId, selected = '01', localDay = '', names = {}, titleBaseline = '';
+    let localData = fresh(), lastRaw = null, dirty = false, blocked = false, namesBlocked = false, switching = false, epoch = 0;
+    const writer = crypto.randomUUID(), memoryRecovery = new Map();
+    let selectedDateByTab = {}, viewStateBlocked = false, cloudInitialized = false, dateTicket = 0;
+    const taipeiToday = () => new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Taipei'}).format(new Date());
+    const localStatus = text => { $('local-status').textContent = text; };
+    const namesKey = () => keyFor(project, userId, 'titles', 'all');
+    const viewKey = () => keyFor(project, userId, 'view', 'selected-dates');
+    const noteKey = () => keyFor(project, userId, selected, localDay);
+    const validDates = value => value && typeof value==='object' && !Array.isArray(value) && Object.entries(value).every(([id,day])=>TABS_CONFIG.some(tab=>tab.id===id)&&weekDates(day).length);
+    function rememberDate(tab,day){
+      if(!userId||!weekDates(day).length)return false;
+      if(viewStateBlocked){$('sheet-notice').textContent='此裝置的分類日期設定無法讀取；目前內容保留，請先複製並檢查儲存空間。';return false;}
+      if(selectedDateByTab[tab]===day)return true;
+      try{const raw=localStorage.getItem(viewKey()),latest=raw?JSON.parse(raw):{};if(!validDates(latest))throw Error('Invalid view state');latest[tab]=day;localStorage.setItem(viewKey(),JSON.stringify(latest));selectedDateByTab=latest;return true;}
+      catch{$('sheet-notice').textContent='分類日期尚未保存在此裝置，畫面與原文已保留。請釋出儲存空間後重試。';return false;}
+    }
+    function savedDays(tab){
+      if(tab==='01')return (bridge.getSavedDays?.()||[]).filter(day=>weekDates(day).length);
+      const prefix=keyFor(project,userId,tab,'').slice(0,-1)+'|',days=[];
+      for(let i=0;i<localStorage.length;i++){
+        const key=localStorage.key(i);if(!key?.startsWith(prefix))continue;
+        const tail=key.slice(prefix.length);if(tail.includes('|'))continue;
+        const day=decodeURIComponent(tail);if(!weekDates(day).length)continue;
+        let record;try{record=JSON.parse(localStorage.getItem(key));}catch{continue;}
+        if(record?.schema===1&&record.project===project&&record.userId===userId&&record.tab===tab&&record.day===day&&validData(record.data)&&(record.data.note.trim()||record.data.reflection.trim()||record.data.tasks.some(task=>task.text.trim()||task.done)))days.push(day);
+      }
+      return days;
+    }
+    function preferredDate(tab){if(weekDates(selectedDateByTab[tab]).length)return selectedDateByTab[tab];try{return savedDays(tab).sort().at(-1)||taipeiToday();}catch{$('sheet-notice').textContent='此裝置的紀錄日期無法讀取，原文未變動。';return taipeiToday();}}
+    const validRecord = record => record?.schema===1 && record.project===project && record.userId===userId && record.tab===selected && record.day===localDay && typeof record.revision==='string' && typeof record.updatedAt==='string' && validData(record.data);
+    const fieldData = () => ({note:$('local-note').value, reflection:$('local-reflection').value, tasks:Array.from($('local-tasks').children).map(row => ({text:row.querySelector('textarea').value,done:row.querySelector('input').checked}))});
+    const setLocalDisabled = disabled => local.querySelectorAll('input,textarea,button').forEach(el => { el.disabled = disabled; });
+    function clearLocal() {
+      $('local-note').value = ''; $('local-reflection').value = ''; $('local-tasks').replaceChildren();
+      $('local-conflict').replaceChildren(); $('local-conflict').hidden = true;
+      localData = fresh(); lastRaw = null; dirty = blocked = false; localStatus('');
+    }
+    function drawTabs() {
+      const tabs = TABS_CONFIG.map(config => {
+        const button = document.createElement('button'); button.type = 'button'; button.className = 'index-tab';
+        button.style.setProperty('--tab-color',config.accentColor); button.style.setProperty('--tab-ink',config.textColor);
+        button.dataset.tab = config.id; button.setAttribute('aria-current', selected === config.id ? 'page' : 'false');
+        button.setAttribute('aria-label', names[config.id] ? config.id+' '+names[config.id] : config.id+'（未命名）');
+        button.append(document.createTextNode(config.id));
+        const tip = document.createElement('span'); tip.className='tab-tooltip'; tip.textContent=names[config.id] || config.id+'（未命名）';
+        button.append(tip); button.onclick=()=>selectTab(config.id);
+        button.onkeydown=event=>{ if(['ArrowDown','ArrowUp','Home','End'].includes(event.key)){event.preventDefault(); const i=TABS_CONFIG.findIndex(item=>item.id===config.id);const n=event.key==='Home'?0:event.key==='End'?11:(i+(event.key==='ArrowDown'?1:11))%12;$('index-tabs').children[n].focus();} };
+        return button;
+      });
+      $('index-tabs').replaceChildren(...tabs);
+      $('category-directory').replaceChildren(...TABS_CONFIG.map(config=>{
+        const button=document.createElement('button');button.type='button';
+        const number=document.createElement('span');number.className='directory-number';number.textContent=config.id;number.style.setProperty('--tab-color',config.accentColor);number.style.setProperty('--tab-ink',config.textColor);
+        const text=document.createElement('span');text.textContent=names[config.id]||config.id+'（未命名）';button.append(number,text);
+        button.onclick=async()=>{if(await selectTab(config.id))closeDirectory();};return button;
+      }));
+    }
+    function closeDirectory(){ $('category-directory').hidden=true;$('category-directory-toggle').setAttribute('aria-expanded','false'); }
+    function drawHeading() {
+      const config=TABS_CONFIG.find(tab=>tab.id===selected);
+      root.style.setProperty('--sheet-accent',config.accentColor);root.style.setProperty('--sheet-tint',config.tintBg);
+      title.value=names[selected]||'';titleBaseline=title.value;title.placeholder='點擊設定 '+selected+' 分類名稱';
+      date.value=selected==='01'?(cloudInitialized?(bridge.state().day||localDay):(selectedDateByTab['01']||localDay)):localDay;
+      date.disabled=!userId||(selected==='01'&&!cloudInitialized);
+      drawWeekdays();drawTabs();
+      $('sheet-notice').textContent=selected==='01'?'01 · 原有雲端日記，按「儲存這一天」同步。':'分類 '+selected+' · 此裝置筆記，自動保存在此瀏覽器。';
+    }
+    function drawWeekdays() {
+      const days=weekDates(date.value),labels=['M','T','W','T','F','S','S'];
+      let contentDays=[];try{if(selected!=='01'||cloudInitialized)contentDays=savedDays(selected);}catch{}
+      $('sheet-today').hidden=date.value===taipeiToday();
+      $('sheet-weekdays').replaceChildren(...days.map((day,index)=>{
+        const button=document.createElement('button');button.type='button';button.textContent=labels[index];button.setAttribute('aria-label',day+' '+['星期一','星期二','星期三','星期四','星期五','星期六','星期日'][index]);
+        if(day===date.value)button.setAttribute('aria-current','date');
+        if(contentDays.includes(day)){button.dataset.hasContent='true';const dot=document.createElement('span');dot.className='weekday-content-dot';dot.setAttribute('aria-hidden','true');button.append(dot);}
+        button.onclick=()=>changeDate(day);return button;
+      }));
+    }
+    function saveTitle() {
+      if(!userId || namesBlocked)return title.value===titleBaseline;
+      if(title.value===titleBaseline)return true;
+      try {
+        const raw=localStorage.getItem(namesKey()), latest=raw?JSON.parse(raw):{};
+        if(!latest || typeof latest!=='object' || Array.isArray(latest) || Object.values(latest).some(value=>typeof value!=='string'))throw Error('Invalid titles');
+        const current=latest[selected]||'';
+        if(current!==titleBaseline && current!==title.value){$('sheet-notice').textContent='其他分頁已修改此分類名稱。目前輸入保留，請複製後重新載入比較。';return false;}
+        latest[selected]=title.value;localStorage.setItem(namesKey(),JSON.stringify(latest));names=latest;titleBaseline=title.value;drawTabs();return true;
+      }catch{$('sheet-notice').textContent='分類名稱尚未保存，請先複製文字並重試。';return false;}
+    }
+    title.onkeydown=event=>{if(event.key==='Enter'){event.preventDefault();if(saveTitle())title.blur();}if(event.key==='Escape'){event.preventDefault();title.value=titleBaseline;title.blur();}};
+    title.onblur=saveTitle;
+    function conflict(raw) {
+      blocked=true;const panel=$('local-conflict');panel.hidden=false;panel.replaceChildren();
+      const notice=document.createElement('p');notice.textContent='此分類與日期有另一份版本。目前輸入已保留，不會覆寫另一份。請比較後選擇。';panel.append(notice);
+      const view=document.createElement('pre');view.style.whiteSpace='pre-wrap';view.style.overflowWrap='anywhere';
+      let other=null;try{other=raw?JSON.parse(raw):null;}catch{}
+      view.textContent=validRecord(other)?'另一版本 · '+other.updatedAt+'\n筆記：'+other.data.note+'\n反思：'+other.data.reflection+'\n待辦：'+other.data.tasks.map(t=>(t.done?'☑ ':'☐ ')+t.text).join('\n'):'另一版本已刪除或格式損壞，原副本仍保留。';panel.append(view);
+      if(validRecord(other)){
+        const load=document.createElement('button');load.type='button';load.textContent='保留目前副本，載入另一版本';load.onclick=()=>{try{if(localStorage.getItem(noteKey())!==lastRaw && localStorage.getItem(noteKey())!==raw){conflict(localStorage.getItem(noteKey()));return;}localStorage.setItem(noteKey()+'|recovery|'+crypto.randomUUID(),JSON.stringify({schema:1,project,userId,tab:selected,day:localDay,revision:crypto.randomUUID(),data:fieldData(),updatedAt:new Date().toISOString()}));lastRaw=localStorage.getItem(noteKey());localData=other.data;dirty=true;blocked=false;renderLocal();panel.hidden=true;localStatus('已載入比較版本；原輸入副本仍保留。請按儲存確認此版本。');}catch{localStatus('無法保留目前副本，尚未切換。請先複製內容。');}};panel.append(load);
+      }
+      const keep=document.createElement('button');keep.type='button';keep.textContent='保留另一副本，使用目前內容';keep.onclick=()=>{try{if(localStorage.getItem(noteKey())!==raw){conflict(localStorage.getItem(noteKey()));return;}if(raw)localStorage.setItem(noteKey()+'|recovery|'+crypto.randomUUID(),raw);lastRaw=raw;blocked=false;if(saveLocal()){panel.hidden=true;}}catch{localStatus('無法保留另一副本，兩份原文尚未變動。');}};panel.append(keep);
+    }
+    function saveLocal() {
+      if(!userId || selected==='01')return true;
+      if(blocked){localStatus('尚有版本衝突，請先比較或複製內容。');return false;}
+      const data=fieldData();
+      if(!dirty && JSON.stringify(data)===JSON.stringify(localData))return true;
+      try{
+        const existing=localStorage.getItem(noteKey());if(existing!==lastRaw){conflict(existing);return false;}
+        const record={schema:1,project,userId,tab:selected,day:localDay,revision:crypto.randomUUID(),updatedAt:new Date().toISOString(),data};
+        const raw=JSON.stringify(record);
+        // Keep each editor's latest branch before publishing the shared head.
+        // Even simultaneous localStorage writers retain both complete versions.
+        localStorage.setItem(noteKey()+'|branch|'+writer,raw);
+        localStorage.setItem(noteKey(),raw);lastRaw=raw;localData=data;dirty=false;localStatus('已保存在此裝置 · 未同步至雲端');drawWeekdays();return true;
+      }catch{dirty=true;localStatus('此裝置儲存失敗，原文仍在畫面。請複製內容，或釋出儲存空間後重試。');return false;}
+    }
+    function addLocalTask(task={text:'',done:false}) {
+      const row=document.createElement('div');row.className='local-task';
+      const check=document.createElement('input');check.type='checkbox';check.checked=task.done;check.setAttribute('aria-label','標記分類待辦已完成');
+      const text=document.createElement('textarea');text.value=task.text;text.rows=1;text.setAttribute('aria-label','分類待辦內容');text.placeholder='寫下一件待辦';
+      const remove=document.createElement('button');remove.type='button';remove.textContent='×';remove.setAttribute('aria-label','移除分類待辦');
+      const changed=()=>{dirty=true;saveLocal();};check.onchange=changed;text.oninput=changed;remove.onclick=()=>{row.remove();changed();};
+      row.append(check,text,remove);$('local-tasks').append(row);return text;
+    }
+    function renderLocal(){
+      $('local-note').value=localData.note;$('local-reflection').value=localData.reflection;$('local-tasks').replaceChildren();localData.tasks.forEach(addLocalTask);setLocalDisabled(false);
+    }
+    function loadLocal(){
+      clearLocal();setLocalDisabled(false);
+      try{
+        const raw=localStorage.getItem(noteKey());lastRaw=raw;
+        if(raw){const record=JSON.parse(raw);if(!validRecord(record))throw Error('Invalid note');localData=record.data;}
+        renderLocal();localStatus(raw?'已載入此裝置筆記 · 未同步至雲端':'尚無此日分類筆記，輸入後自動保存在此裝置。');
+      }catch{blocked=true;setLocalDisabled(true);localStatus('此裝置筆記無法讀取或格式損壞。原副本已保留，未以空白覆寫。');}
+    }
+    async function prepareLeave(){if(!saveTitle())return false;if(selected!=='01')return saveLocal();await bridge.persistDraft();return !bridge.state().draftError;}
+    async function selectTab(id){
+      if(!userId||switching||!TABS_CONFIG.some(tab=>tab.id===id))return false;
+      if(id===selected)return true;
+      const owner=userId,ticket=epoch;switching=true;
+      try{
+        if(!await prepareLeave() || owner!==userId||ticket!==epoch)return false;
+        bridge.hideTaskPopup();const targetDay=preferredDate(id);
+        if(!rememberDate(selected,date.value)||!rememberDate(id,targetDay))return false;
+        if(id==='01' && targetDay!==bridge.state().day){await bridge.switchDay(targetDay);if(owner!==userId||ticket!==epoch||bridge.state().day!==targetDay)return false;}
+        try{const raw=localStorage.getItem(namesKey()),latest=raw?JSON.parse(raw):{};if(!latest||typeof latest!=='object'||Array.isArray(latest)||Object.values(latest).some(value=>typeof value!=='string'))throw Error('Invalid titles');names=latest;}catch{$('sheet-notice').textContent='分類名稱無法讀取，原輸入仍保留。';return false;}
+        selected=id;localDay=targetDay;cloud.hidden=id!=='01';local.hidden=id==='01';if(id!=='01')loadLocal();else clearLocal();drawHeading();return true;
+      }finally{switching=false;}
+    }
+    async function changeDate(day){
+      const old=selected==='01'?bridge.state().day:localDay, owner=userId,ticket=epoch,tab=selected,request=++dateTicket;
+      if(!weekDates(day).length){date.value=old;return;}
+      if(!saveTitle()||!saveLocal()||!rememberDate(tab,day)){date.value=old;return;}
+      if(selected==='01'){await bridge.switchDay(day);if(owner===userId&&ticket===epoch&&tab===selected&&request===dateTicket){date.value=bridge.state().day;selectedDateByTab['01']=date.value;drawWeekdays();}return;}
+      localDay=day;date.value=day;loadLocal();drawWeekdays();
+    }
+    date.onchange=()=>changeDate(date.value);
+    $('sheet-today').onclick=()=>changeDate(taipeiToday());
+    $('local-note').oninput=$('local-reflection').oninput=()=>{dirty=true;saveLocal();};
+    $('local-add-task').onclick=()=>{const input=addLocalTask();dirty=true;saveLocal();input.focus();};
+    $('local-save').onclick=()=>{dirty=true;saveLocal();};
+    $('local-versions').onclick=()=>{
+      const panel=$('local-conflict');panel.replaceChildren();panel.hidden=false;
+      const heading=document.createElement('p');heading.textContent='此帳號、分類與日期的保留版本（不會自動覆寫目前文字）';panel.append(heading);
+      try{
+        const prefix=noteKey()+'|', seen=new Set();let found=0;
+        for(let i=0;i<localStorage.length;i++){
+          const key=localStorage.key(i);if(!key?.startsWith(prefix))continue;
+          const raw=localStorage.getItem(key);let record;try{record=JSON.parse(raw);}catch{continue;}
+          if(!validRecord(record)||seen.has(record.revision))continue;seen.add(record.revision);found++;
+          const button=document.createElement('button');button.type='button';button.textContent=record.updatedAt+' · '+record.data.note.slice(0,24);button.onclick=()=>conflict(raw);panel.append(button);
+        }
+        if(!found)heading.textContent='此日尚無其他保留版本。';
+        const close=document.createElement('button');close.type='button';close.textContent='關閉';close.onclick=()=>{panel.hidden=true;};panel.append(close);
+      }catch{localStatus('保留版本無法讀取，原文未改動。');}
+    };
+    $('local-remove').onclick=()=>{
+      if(!userId||!confirm('刪除 '+localDay+' 分類 '+selected+' 的此裝置筆記？不影響雲端日記。'))return;
+      try{const raw=localStorage.getItem(noteKey());if(raw!==lastRaw){conflict(raw);return;}if(raw)localStorage.setItem(noteKey()+'|recovery|'+crypto.randomUUID(),raw);localStorage.removeItem(noteKey());clearLocal();renderLocal();drawWeekdays();localStatus('已刪除此日分類筆記；刪除前副本保留於此裝置。');}catch{localStatus('刪除失敗，原文仍保留。');}
+    };
+    $('category-directory-toggle').onclick=()=>{const open=$('category-directory').hidden;$('category-directory').hidden=!open;$('category-directory-toggle').setAttribute('aria-expanded',String(open));};
+    document.addEventListener('pointerdown',event=>{if(!$('category-directory').contains(event.target)&&!$('category-directory-toggle').contains(event.target))closeDirectory();});
+    document.addEventListener('keydown',event=>{if(event.key==='Escape')closeDirectory();});
+    window.addEventListener('storage',event=>{
+      if(!userId)return;
+      if(selected!=='01'&&event.key===noteKey()&&event.newValue!==lastRaw)conflict(event.newValue);
+      if(event.key===namesKey()){$('sheet-notice').textContent='其他分頁已更新分類名稱；目前編輯保持原樣，重新切換分類時會核對版本。';}
+    });
+    window.addEventListener('beforeunload',event=>{if(dirty||blocked||title.value!==titleBaseline){event.preventDefault();event.returnValue='';}});
+    const api={
+      setUser(user){
+        const next=user?.id||null;if(next===userId)return;
+        if(userId && (dirty||blocked||title.value!==titleBaseline))memoryRecovery.set(userId,{tab:selected,day:localDay,data:selected==='01'?null:fieldData(),title:title.value,titleBaseline,blocked,lastRaw});
+        ++epoch;++dateTicket;userId=next;selected='01';localDay='';names={};titleBaseline='';namesBlocked=false;switching=false;selectedDateByTab={};viewStateBlocked=false;cloudInitialized=false;
+        clearLocal();title.value='';closeDirectory();cloud.hidden=false;local.hidden=true;
+        if(userId)try{const raw=localStorage.getItem(namesKey());const result=raw?JSON.parse(raw):{};if(!result||typeof result!=='object'||Array.isArray(result)||Object.values(result).some(value=>typeof value!=='string'))throw Error('Invalid names');names=result;}catch{namesBlocked=true;$('sheet-notice').textContent='分類名稱無法讀取，原資料保留。';}
+        if(userId)try{const raw=localStorage.getItem(viewKey());const result=raw?JSON.parse(raw):{};if(!validDates(result))throw Error('Invalid view state');selectedDateByTab=result;}catch{viewStateBlocked=true;}
+        drawHeading();title.disabled=!userId||namesBlocked;date.disabled=!userId||(selected==='01'&&!cloudInitialized);setLocalDisabled(!userId);
+        if(namesBlocked)$('sheet-notice').textContent='分類名稱無法讀取，原資料已保留，未以空白覆寫。';
+        if(viewStateBlocked)$('sheet-notice').textContent='分類日期設定無法讀取，原設定與筆記已保留。';
+        const recovery=userId&&memoryRecovery.get(userId);
+        if(recovery){
+          if(recovery.tab!=='01'){
+            selected=recovery.tab;localDay=recovery.day;selectedDateByTab[selected]=localDay;cloud.hidden=true;local.hidden=false;
+            loadLocal();const storedAtRestore=lastRaw;
+            localData=recovery.data;lastRaw=recovery.lastRaw;dirty=true;blocked=false;renderLocal();drawHeading();
+            if(storedAtRestore!==lastRaw){conflict(storedAtRestore);localStatus('已恢復尚未保存的原文；此裝置另有較新版本，請先比較，未自動覆寫。');}
+            else localStatus('已恢復此帳號尚未保存的畫面內容，請儲存；其他版本仍保留。');
+          }
+          title.value=recovery.title;titleBaseline=recovery.titleBaseline;
+          memoryRecovery.delete(userId);
+        }
+      },
+      setDay(day){if(selected==='01'&&weekDates(day).length){localDay=day;date.value=day;if(cloudInitialized)rememberDate('01',day);drawWeekdays();}},
+      async cloudReady(){
+        if(!userId||cloudInitialized)return;
+        const owner=userId,ticket=epoch;cloudInitialized=true;date.disabled=false;
+        if(selected!=='01')return;
+        const targetDay=preferredDate('01');if(!rememberDate('01',targetDay))return;
+        if(bridge.state().day!==targetDay)await bridge.switchDay(targetDay);
+        if(owner===userId&&ticket===epoch&&selected==='01'){localDay=bridge.state().day;date.value=localDay;drawWeekdays();}
+      },
+      selectTab, changeDate,
+      prepareLogout:prepareLeave,
+      async openCloudDiary(day){
+        const owner=userId,ticket=epoch;
+        if(!weekDates(day).length||!await prepareLeave()||owner!==userId||ticket!==epoch)return false;
+        if(!rememberDate('01',day))return false;
+        await bridge.switchDay(day);
+        if(owner!==userId||ticket!==epoch||bridge.state().day!==day)return false;
+        selected='01';localDay=day;cloud.hidden=false;local.hidden=true;clearLocal();drawHeading();return true;
+      },
+      state:()=>({userId,selected,localDay,dirty,blocked,selectedDateByTab:{...selectedDateByTab},viewStateBlocked}),
+    };
+    window.indexSheet=api;
+    const initial=bridge.state();api.setUser(initial.userId?{id:initial.userId}:null);if(initial.day)api.setDay(initial.day);drawHeading();if(initial.ready)api.cloudReady();
+  }
+  if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',init,{once:true});else init();
+})();

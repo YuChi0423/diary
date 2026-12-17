@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="zh-Hant">
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <link rel="icon" type="image/png" sizes="512x512" href="./diary-icon.png">
 <link rel="apple-touch-icon" sizes="180x180" href="./apple-touch-icon.png">
 <link rel="stylesheet" href="weekly-growth.css">
@@ -70,6 +70,8 @@ h1,.book h2{font-family:"Songti TC","Noto Serif TC",serif}
 #auth-msg{margin-top:10px;min-height:1.4em;color:#8b261d}
 [hidden]{display:none !important}
 </style>
+<link rel="stylesheet" href="index-sheet.css">
+<script src="index-sheet.js" defer></script>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script src="weekly-growth.js"></script>
 <main>
@@ -104,8 +106,22 @@ h1,.book h2{font-family:"Songti TC","Noto Serif TC",serif}
     <button type="button" id="nav-diary" aria-current="page">每日 Diary</button>
     <button type="button" id="nav-weekly">Weekly Growth｜每週自我成長</button>
   </nav>
-  <div id="diary-view">
+  <div id="diary-view" class="indexed-sheet">
+  <div class="sheet-spine" aria-hidden="true"></div>
+  <div class="sheet-canvas">
+    <div class="sheet-toolbar"><span>DAILY NOTES</span><button type="button" id="category-directory-toggle" aria-expanded="false" aria-controls="category-directory">分類目錄</button></div>
+    <div id="category-directory" class="category-directory" hidden></div>
+    <div class="sheet-heading">
+      <label class="sheet-capsule sheet-title"><span>TITLE</span><input id="category-title" type="text" maxlength="120" autocomplete="off" aria-label="分類名稱" placeholder="點擊設定 01 分類名稱"></label>
+      <label class="sheet-capsule sheet-date" for="day"><span>DATE</span><input id="day" type="date" required aria-label="筆記日期"></label>
+      <div class="sheet-weekdays" id="sheet-weekdays" aria-label="本週日期"></div>
+      <button type="button" id="sheet-today" class="sheet-today-shortcut" hidden>今天</button>
+    </div>
+    <p id="sheet-notice" role="status"></p>
+    <div class="sheet-writing">
+    <div id="cloud-diary-panel">
   <div class="book">
+    <details class="previous-fold"><summary>上一篇日記</summary>
     <article class="previous-page" aria-labelledby="previous-date">
       <p class="page-tag">左頁 · 上一篇日記</p>
       <h2 id="previous-date">過往的一頁</h2>
@@ -113,9 +129,10 @@ h1,.book h2{font-family:"Songti TC","Noto Serif TC",serif}
       <dl id="previous-entry"></dl>
       <p id="previous-status" role="status"></p>
     </article>
+    </details>
     <form id="journal">
       <p class="page-tag" id="writing-page">右頁 · 今天的日記</p>
-      <div class="row"><label for="day">日記日期</label><input id="day" type="date" required><button type="button" id="today">回到今天</button></div>
+      <div class="sheet-today"><button type="button" id="today">回到今天</button></div>
       <label id="tasks-title">1. 今天我想試哪個小行動？<small>一格寫一件事，完成後打勾，再按『儲存這一天』。</small></label>
       <div id="tasks" role="group" aria-labelledby="tasks-title"></div>
       <button type="button" id="add-task">＋ 新增待辦</button>
@@ -137,6 +154,18 @@ h1,.book h2{font-family:"Songti TC","Noto Serif TC",serif}
     <p id="empty">儲存第一篇後，就能在這裡回看。</p>
     <ul id="history"></ul>
   </section>
+    </div>
+    <section id="local-notebook-panel" class="local-notebook" hidden aria-label="此裝置分類筆記">
+      <p class="local-storage-note">此分類僅保存在此瀏覽器，未加密，不會同步至雲端。</p>
+      <label>今天的小行動</label><div id="local-tasks"></div><button type="button" id="local-add-task">＋ 新增待辦</button>
+      <label for="local-note">筆記</label><textarea id="local-note" rows="5" placeholder="記下一點想法…"></textarea>
+      <label for="local-reflection">反思</label><textarea id="local-reflection" rows="4"></textarea>
+      <div class="actions"><button type="button" id="local-save" class="primary">儲存在此裝置</button><button type="button" id="local-remove">刪除此日分類筆記</button></div>
+      <p id="local-status" role="status"></p><button type="button" id="local-versions">查看此日保留版本</button><div id="local-conflict" hidden role="status"></div>
+    </section>
+    </div>
+  </div>
+  <nav id="index-tabs" class="index-tabs" aria-label="筆記分類"></nav>
   </div>
   <div id="weekly-view" hidden aria-label="每週自我成長"></div>
   <footer>草稿只保存在此瀏覽器，並未加密。手動儲存成功後才同步至雲端。登出會保留草稿，可使用「清除此裝置草稿」清除目前帳號的本機副本。</footer>
@@ -182,10 +211,14 @@ const showDiary = () => {
 };
 const weeklyGrowth = typeof window.createWeeklyGrowth === 'function' ? window.createWeeklyGrowth({
   sb, project: projectId, getDiaries: () => entriesCache,
-  openDiary: day => switchDay(day), showDiary
+  openDiary: day => window.indexSheet ? window.indexSheet.openCloudDiary(day) : switchDay(day), showDiary
 }) : null;
 byId('nav-diary').onclick = showDiary;
-byId('nav-weekly').onclick = () => {
+byId('nav-weekly').onclick = async () => {
+  const owner = currentUser && context();
+  if (!owner) return;
+  if (window.indexSheet && !await window.indexSheet.prepareLogout()) return;
+  if (!isCurrent(owner)) return;
   persistDraft();
   byId('diary-view').hidden = true;
   byId('weekly-view').hidden = false;
@@ -627,6 +660,7 @@ function fillEditor(day, entry) {
   byId('writing-page').textContent = day === today() ? '右頁 · 今天的日記' : '右頁 · 編輯日記';
   renderPrevious(day, entriesCache);
   renderHistory(entriesCache);
+  window.indexSheet?.setDay(day);
 }
 
 function clearVisibleEditor() {
@@ -862,6 +896,9 @@ byId('login-form').onsubmit = async event => {
 
 byId('logout-btn').onclick = async () => {
   const owner = currentUser && context();
+  if (!owner) return;
+  if (window.indexSheet && !await window.indexSheet.prepareLogout()) return;
+  if (!isCurrent(owner)) return;
   ++authTicket;
   const saving = persistDraft();
   const weeklySaving = weeklyGrowth ? weeklyGrowth.prepareLogout() : Promise.resolve(true);
@@ -878,6 +915,7 @@ byId('logout-btn').onclick = async () => {
   ++sessionEpoch;
   ++navigationEpoch;
   currentUser = null;
+  window.indexSheet?.setUser(null);
   weeklyGrowth?.setUser(null);
   entriesCache = {};
   cloudVersions = {};
@@ -929,6 +967,7 @@ async function syncSession(session) {
   weeklyGrowth?.setUser(nextUser);
   activeDay = undefined;
   clearVisibleEditor();
+  window.indexSheet?.setUser(nextUser);
   if (!currentUser) {
     byId('session-bar').hidden = true;
     byId('auth-section').hidden = false;
@@ -950,7 +989,7 @@ async function syncSession(session) {
     entriesCache = result.entries;
     cloudVersions = result.versions;
     await load(today());
-    if (isCurrent(owner)) status.textContent = '';
+    if (isCurrent(owner)) { status.textContent = ''; window.indexSheet?.cloudReady(); }
   } catch {
     if (!isCurrent(owner)) return;
     await load(today(), {});
@@ -1007,6 +1046,11 @@ if (window.__DIARY_TEST__) window.diaryTest = {
   syncSession, switchDay, persistDraft,
   idle: () => draftWrite,
   state: () => ({userId: currentUser?.id, sessionEpoch, activeDay, editorReady, currentDraft: clone(currentDraft), entriesCache: clone(entriesCache)}),
+};
+window.diarySheetBridge = {
+  state: () => ({userId: currentUser?.id ?? null, projectId, day: activeDay, ready: editorReady, draftError}),
+  switchDay, persistDraft, hideTaskPopup, taskDisclosure,
+  getSavedDays: () => Object.keys(entriesCache),
 };
 </script>
 </html>
