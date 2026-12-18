@@ -1,6 +1,6 @@
-/* Twelve index dividers. Existing cloud, drafts and task popover behavior is unchanged. */
-:root{--sheet-accent:#aedfe7;--sheet-tint:#eff8fa;--sheet-rule:34px;--sheet-ui:system-ui,-apple-system,BlinkMacSystemFont,sans-serif;--sheet-serif:"Songti TC","Noto Serif TC",serif}
-body{background:#e9ecee;color:#31393c}
+/* Nine Morandi index dividers. Existing cloud, drafts and task popover behavior is unchanged. */
+:root{--sheet-accent:#dce6ee;--sheet-tint:#eff4f7;--sheet-rule:34px;--sheet-ui:system-ui,-apple-system,BlinkMacSystemFont,sans-serif;--sheet-serif:"Songti TC","Noto Serif TC",serif}
+body{background:#eceae6;color:#31393c}
 main{max-width:1160px;padding:28px 38px 48px;font-family:var(--sheet-serif);letter-spacing:.03em}
 main>header{display:flex;align-items:baseline;flex-wrap:wrap;gap:8px 20px;margin:0 0 18px}
 main>header h1{font-size:25px;font-weight:500;letter-spacing:.01em;margin:0}
@@ -54,7 +54,7 @@ main>header p{font-size:12px;flex-basis:100%;color:#748084}
 #history-title{font:13px/1.6 var(--sheet-serif);font-weight:500;color:#607079}
 #history button{font-size:12px;border:0;background:transparent;padding:7px 0;color:#687b84}
 .index-tabs{position:sticky;align-self:start;top:20px;z-index:3;display:flex;flex-direction:column;width:100%;height:calc(100vh - 40px);min-height:600px;max-height:940px;padding-top:0;isolation:isolate}
-.index-tab{position:relative;flex:1;min-height:44px;display:flex;align-items:center;justify-content:center;width:100%;margin-bottom:-3px;padding:0;border:1px solid rgba(40,48,52,.35);border-left-color:#50595c55;border-radius:0 10px 10px 0;background:var(--tab-color);color:var(--tab-ink);font:650 12px/1 var(--sheet-ui);letter-spacing:.04em;box-shadow:1px 2px 3px #25333b10;transition:transform 220ms ease,background-color 220ms ease,border-color 220ms ease}
+.index-tab{position:relative;flex:1;min-height:44px;display:flex;align-items:center;justify-content:center;width:100%;margin-bottom:-3px;padding:0;border:1px solid rgba(60,58,56,.16);border-left-color:rgba(60,58,56,.16);border-radius:0 10px 10px 0;background:var(--tab-color);color:var(--tab-ink);font:650 12px/1 var(--sheet-ui);letter-spacing:.04em;box-shadow:0 1px 4px rgba(50,48,46,.08);transition:transform 220ms ease,background-color 220ms ease,border-color 220ms ease}
 .index-tab:hover{transform:translateX(3px);z-index:15}
 .index-tab[aria-current=page]{z-index:16;transform:translateX(3px);border-left-color:transparent}
 .index-tab[aria-current=page]::before{content:"";position:absolute;left:-4px;top:0;bottom:0;width:4px;background:#fff}
@@ -91,3 +91,8 @@ footer{font:10px/1.8 var(--sheet-ui);color:#8a969a;margin:14px 42px 0 18px}
 /* A native date field needs enough room for the full date and picker on phones. */
 .book .sheet-today{display:none}
 @media(max-width:480px){.sheet-heading{grid-template-columns:1fr}.sheet-date{grid-column:1;justify-self:end;width:min(100%,210px)}.sheet-weekdays{grid-column:1;justify-self:end;width:min(100%,210px)}.sheet-today-shortcut{grid-column:1}}
+
+.legacy-categories{margin-top:8px;padding-top:10px;border-top:1px solid rgba(60,58,56,.12)}
+.legacy-categories summary{cursor:pointer;color:#817b74;font:11px/1.8 var(--sheet-ui);padding:4px 5px}
+.category-directory button[aria-current=page]{background:rgba(60,58,56,.035)}
+.category-directory{max-height:calc(100dvh - 140px);overflow-y:auto;overscroll-behavior:contain}

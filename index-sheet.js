@@ -1,13 +1,11 @@
 /* Local category adapter. It never writes to Supabase or moves existing diaries. */
 (() => {
   'use strict';
-  const palette = ['#AEDFE7','#79D0DE','#5CB4EC','#DEA2DC','#CC84C5','#EC6AA4','#EB8293','#F5A495','#FCD19E','#F7ECAE','#9DE19B','#B83590'];
-  const tints = ['#EFF8FA','#ECF7F9','#EDF6FD','#FBF3FA','#F8F0F7','#FDF2F7','#FDF3F4','#FEF5F3','#FEF8F0','#FEFCF4','#F2FAF2','#F9F0F6'];
-  const TABS_CONFIG = Object.freeze(palette.map((accentColor, index) => Object.freeze({
-    id: String(index + 1).padStart(2, '0'), title: '', accentColor,
-    tintBg: tints[index],
-    textColor: index === 11 ? '#FFFFFF' : '#394148',
-  })));
+  const TABS_CONFIG = window.TABS_CONFIG;
+  if (!Array.isArray(TABS_CONFIG) || !TABS_CONFIG.length) return;
+  // Older categories stay addressable through the directory, using their original storage IDs.
+  const LEGACY_TABS = ['10','11','12'].map(id => Object.freeze({id,name:'',title:'',accentColor:'#D8D4CE',tintBg:'#F4F2EF',textColor:'#443E38'}));
+  const ALL_TABS = [...TABS_CONFIG,...LEGACY_TABS];
   const PREFIX = 'diary-index-sheet-v1';
   const fresh = () => ({note:'', reflection:'', tasks:[]});
   const validData = data => data && typeof data.note === 'string' && typeof data.reflection === 'string' && Array.isArray(data.tasks) && data.tasks.every(task => typeof task?.text === 'string' && typeof task.done === 'boolean');
@@ -36,7 +34,7 @@
     const namesKey = () => keyFor(project, userId, 'titles', 'all');
     const viewKey = () => keyFor(project, userId, 'view', 'selected-dates');
     const noteKey = () => keyFor(project, userId, selected, localDay);
-    const validDates = value => value && typeof value==='object' && !Array.isArray(value) && Object.entries(value).every(([id,day])=>TABS_CONFIG.some(tab=>tab.id===id)&&weekDates(day).length);
+    const validDates = value => value && typeof value==='object' && !Array.isArray(value) && Object.entries(value).every(([id,day])=>ALL_TABS.some(tab=>tab.id===id)&&weekDates(day).length);
     function rememberDate(tab,day){
       if(!userId||!weekDates(day).length)return false;
       if(viewStateBlocked){$('sheet-notice').textContent='此裝置的分類日期設定無法讀取；目前內容保留，請先複製並檢查儲存空間。';return false;}
@@ -74,20 +72,24 @@
         button.append(document.createTextNode(config.id));
         const tip = document.createElement('span'); tip.className='tab-tooltip'; tip.textContent=names[config.id] || config.id+'（未命名）';
         button.append(tip); button.onclick=()=>selectTab(config.id);
-        button.onkeydown=event=>{ if(['ArrowDown','ArrowUp','Home','End'].includes(event.key)){event.preventDefault(); const i=TABS_CONFIG.findIndex(item=>item.id===config.id);const n=event.key==='Home'?0:event.key==='End'?11:(i+(event.key==='ArrowDown'?1:11))%12;$('index-tabs').children[n].focus();} };
+        button.onkeydown=event=>{ if(['ArrowDown','ArrowUp','Home','End'].includes(event.key)){event.preventDefault(); const i=TABS_CONFIG.findIndex(item=>item.id===config.id),count=TABS_CONFIG.length;const n=event.key==='Home'?0:event.key==='End'?count-1:(i+(event.key==='ArrowDown'?1:count-1))%count;$('index-tabs').children[n].focus();} };
         return button;
       });
       $('index-tabs').replaceChildren(...tabs);
-      $('category-directory').replaceChildren(...TABS_CONFIG.map(config=>{
+      const directoryButton=config=>{
         const button=document.createElement('button');button.type='button';
+        button.setAttribute('aria-current',selected===config.id?'page':'false');
         const number=document.createElement('span');number.className='directory-number';number.textContent=config.id;number.style.setProperty('--tab-color',config.accentColor);number.style.setProperty('--tab-ink',config.textColor);
         const text=document.createElement('span');text.textContent=names[config.id]||config.id+'（未命名）';button.append(number,text);
         button.onclick=async()=>{if(await selectTab(config.id))closeDirectory();};return button;
-      }));
+      };
+      const legacy=document.createElement('details');legacy.className='legacy-categories';
+      const summary=document.createElement('summary');summary.textContent='先前分類 10–12';legacy.append(summary,...LEGACY_TABS.map(directoryButton));
+      $('category-directory').replaceChildren(...TABS_CONFIG.map(directoryButton),legacy);
     }
     function closeDirectory(){ $('category-directory').hidden=true;$('category-directory-toggle').setAttribute('aria-expanded','false'); }
     function drawHeading() {
-      const config=TABS_CONFIG.find(tab=>tab.id===selected);
+      const config=ALL_TABS.find(tab=>tab.id===selected);
       root.style.setProperty('--sheet-accent',config.accentColor);root.style.setProperty('--sheet-tint',config.tintBg);
       title.value=names[selected]||'';titleBaseline=title.value;title.placeholder='點擊設定 '+selected+' 分類名稱';
       date.value=selected==='01'?(cloudInitialized?(bridge.state().day||localDay):(selectedDateByTab['01']||localDay)):localDay;
@@ -166,7 +168,7 @@
     }
     async function prepareLeave(){if(!saveTitle())return false;if(selected!=='01')return saveLocal();await bridge.persistDraft();return !bridge.state().draftError;}
     async function selectTab(id){
-      if(!userId||switching||!TABS_CONFIG.some(tab=>tab.id===id))return false;
+      if(!userId||switching||!ALL_TABS.some(tab=>tab.id===id))return false;
       if(id===selected)return true;
       const owner=userId,ticket=epoch;switching=true;
       try{
