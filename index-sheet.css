@@ -96,3 +96,26 @@ footer{font:10px/1.8 var(--sheet-ui);color:#8a969a;margin:14px 42px 0 18px}
 .legacy-categories summary{cursor:pointer;color:#817b74;font:11px/1.8 var(--sheet-ui);padding:4px 5px}
 .category-directory button[aria-current=page]{background:rgba(60,58,56,.035)}
 .category-directory{max-height:calc(100dvh - 140px);overflow-y:auto;overscroll-behavior:contain}
+.legacy-content{margin:24px 0 0;padding:10px 0;border-top:1px solid rgba(60,58,56,.12);background:rgba(255,255,255,.96)}
+.legacy-content summary{cursor:pointer;color:#817b74;font:11px/1.8 var(--sheet-ui);padding:4px 0}
+.local-notebook #local-note{min-height:calc(23 * var(--sheet-rule));resize:vertical}
+.local-notebook .legacy-content>label{display:table;margin-top:16px;font:13px/var(--sheet-rule) var(--sheet-serif);font-weight:500;color:#48545a}
+.local-notebook .legacy-content>textarea{font:16px/var(--sheet-rule) var(--sheet-serif);letter-spacing:.03em;white-space:pre-wrap;overflow-wrap:anywhere;min-height:calc(3 * var(--sheet-rule));padding:0 3px;border:1px solid transparent;background:transparent;color:#35464e}
+.local-notebook .legacy-content>textarea:focus{border-color:#dce3e5}
+#weekly-view{max-width:none;margin:0;padding:0 0 24px;background:#fff}
+#weekly-view>section,#weekly-view>.weekly-category{background:#fff;border:1px solid rgba(60,58,56,.1);border-radius:8px;padding:18px;margin-bottom:16px}
+#weekly-view h2{font-family:var(--sheet-serif);font-size:15px;font-weight:500;letter-spacing:.03em}
+#weekly-view label,#weekly-view summary{font-family:var(--sheet-serif);letter-spacing:.03em}
+#weekly-view textarea{font-family:var(--sheet-serif);line-height:var(--sheet-rule);color:#35464e;white-space:pre-wrap;overflow-wrap:anywhere}
+#weekly-view button{font:12px/1.6 var(--sheet-ui)}
+#weekly-view>p{font:11px/1.8 var(--sheet-ui);color:#75858a}
+#weekly-local-archive{border:0;padding:0;margin:0;background:transparent}
+#weekly-local-archive:has(>summary:not([hidden])){padding:14px 0;border-top:1px solid rgba(60,58,56,.12)}
+#weekly-local-archive>summary{font:12px/1.8 var(--sheet-ui);color:#817b74;cursor:pointer}
+#weekly-local-archive[open]>summary:not([hidden]){margin-bottom:14px}
+@media(max-width:767px){#weekly-view>section,#weekly-view>.weekly-category{padding:13px}#weekly-view .weekly-week{gap:8px}#weekly-view .weekly-item{gap:7px;font-size:13px}#weekly-view .weekly-na{font-size:10px}#weekly-view .weekly-item input{width:16px;height:16px}#weekly-view .weekly-week h2{font-size:12px;flex-basis:100%;order:-1}}
+
+/* Named dividers show the name itself; unnamed dividers retain their number. */
+.index-tab-label{display:block;writing-mode:horizontal-tb;text-orientation:mixed;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-height:calc(100% - 12px);min-height:0;line-height:1.2;letter-spacing:.05em}
+
+.index-tab-label[data-named=true]{writing-mode:vertical-rl}

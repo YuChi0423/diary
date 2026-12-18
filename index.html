@@ -77,8 +77,7 @@ h1,.book h2{font-family:"Songti TC","Noto Serif TC",serif}
 <script src="weekly-growth.js"></script>
 <main>
 <header>
-<div class="eyebrow">私人日記 · 每天三分鐘</div>
-<h1>每天進步一點</h1>
+<h1>Ice Blue daily</h1>
 <p>寫下真實的感受，再找一件今天做得到的小事。</p>
 </header>
 
@@ -103,7 +102,7 @@ h1,.book h2{font-family:"Songti TC","Noto Serif TC",serif}
 </section>
 
 <div id="app-content" hidden>
-  <nav class="diary-navigation" aria-label="日記功能">
+  <nav class="diary-navigation" aria-label="日記功能" hidden>
     <button type="button" id="nav-diary" aria-current="page">每日 Diary</button>
     <button type="button" id="nav-weekly">Weekly Growth｜每週自我成長</button>
   </nav>
@@ -137,13 +136,15 @@ h1,.book h2{font-family:"Songti TC","Noto Serif TC",serif}
       <label id="tasks-title">1. 今天我想試哪個小行動？<small>一格寫一件事，完成後打勾，再按『儲存這一天』。</small></label>
       <div id="tasks" role="group" aria-labelledby="tasks-title"></div>
       <button type="button" id="add-task">＋ 新增待辦</button>
-      <label for="feeling-mode">2. 今天想記錄哪一種感受？</label>
-      <select id="feeling-mode" style="max-width:100%;font:inherit;font-family:var(--ink-font);color:#183f89;background:white;border:1px solid #b5c5e0;border-radius:5px;padding:6px 4px"><option value="reflect">今天哪件事我不想繼續抱怨</option><option value="complain">今天我想抱怨哪件事</option><option value="other">其他</option></select>
-      <textarea id="feeling" aria-label="第二題的日記內容"></textarea>
-      <label for="control">3. 這件事裡，我能學到什麼、反思什麼？</label>
+      <details id="legacy-diary-content" class="legacy-content" hidden><summary>先前紀錄內容</summary>
+      <select id="feeling-mode" hidden aria-label="先前紀錄類別"><option value="reflect">反思</option><option value="complain">感受</option><option value="other">其他</option></select>
+      <label for="feeling">感受紀錄</label>
+      <textarea id="feeling" aria-label="先前感受紀錄"></textarea>
+      <label for="control">學習與反思</label>
       <textarea id="control"></textarea>
-      <label for="progress">4. 今天有哪件事做得還不錯、學到或認識什麼新東西？</label>
+      <label for="progress">進步紀錄</label>
       <textarea id="progress"></textarea>
+      </details>
       <div class="row actions"><button class="primary" id="save-btn">儲存這一天</button><button type="button" id="remove" hidden>刪除這一天</button></div>
       <p id="draft-status" role="status"></p>
       <section id="draft-conflict" hidden aria-label="草稿版本比較"></section>
@@ -156,19 +157,23 @@ h1,.book h2{font-family:"Songti TC","Noto Serif TC",serif}
     <ul id="history"></ul>
   </section>
     </div>
+    <div id="weekly-view" hidden aria-label="每週自我成長"></div>
+    <details id="weekly-local-archive" hidden><summary id="weekly-local-archive-title">先前分類筆記</summary>
     <section id="local-notebook-panel" class="local-notebook" hidden aria-label="此裝置分類筆記">
       <p class="local-storage-note">此分類僅保存在此瀏覽器，未加密，不會同步至雲端。</p>
-      <label>今天的小行動</label><div id="local-tasks"></div><button type="button" id="local-add-task">＋ 新增待辦</button>
-      <label for="local-note">筆記</label><textarea id="local-note" rows="5" placeholder="記下一點想法…"></textarea>
-      <label for="local-reflection">反思</label><textarea id="local-reflection" rows="4"></textarea>
+      <textarea id="local-note" rows="20" aria-label="自由筆記"></textarea>
+      <details id="legacy-local-content" class="legacy-content" hidden><summary>先前待辦與反思</summary>
+      <label>待辦紀錄</label><div id="local-tasks"></div><button type="button" id="local-add-task">＋ 新增待辦</button>
+      <label for="local-reflection">反思紀錄</label><textarea id="local-reflection" rows="4"></textarea>
+      </details>
       <div class="actions"><button type="button" id="local-save" class="primary">儲存在此裝置</button><button type="button" id="local-remove">刪除此日分類筆記</button></div>
       <p id="local-status" role="status"></p><button type="button" id="local-versions">查看此日保留版本</button><div id="local-conflict" hidden role="status"></div>
     </section>
+    </details>
     </div>
   </div>
   <nav id="index-tabs" class="index-tabs" aria-label="筆記分類"></nav>
   </div>
-  <div id="weekly-view" hidden aria-label="每週自我成長"></div>
   <footer>草稿只保存在此瀏覽器，並未加密。手動儲存成功後才同步至雲端。登出會保留草稿，可使用「清除此裝置草稿」清除目前帳號的本機副本。</footer>
 </div>
 </main>
@@ -206,18 +211,22 @@ const draftChannel = typeof BroadcastChannel === 'function' ? new BroadcastChann
 let draftDatabase;
 const showDiary = () => {
   byId('diary-view').hidden = false;
-  byId('weekly-view').hidden = true;
+  if (!window.indexSheet) byId('weekly-view').hidden = true;
   byId('nav-diary').setAttribute('aria-current', 'page');
   byId('nav-weekly').setAttribute('aria-current', 'false');
 };
 const weeklyGrowth = typeof window.createWeeklyGrowth === 'function' ? window.createWeeklyGrowth({
   sb, project: projectId, getDiaries: () => entriesCache,
-  openDiary: day => window.indexSheet ? window.indexSheet.openCloudDiary(day) : switchDay(day), showDiary
+  openDiary: day => window.indexSheet ? window.indexSheet.openCloudDiary(day) : switchDay(day), showDiary,
+  onWeekChange: state => window.indexSheet?.weekChanged(state),
+  beforeWeekChange: day => window.indexSheet ? window.indexSheet.beforeWeeklyNavigate(day) : true,
 }) : null;
-byId('nav-diary').onclick = showDiary;
+let weeklyUserChange = Promise.resolve();
+byId('nav-diary').onclick = () => window.indexSheet ? window.indexSheet.selectTab('01') : showDiary();
 byId('nav-weekly').onclick = async () => {
   const owner = currentUser && context();
   if (!owner) return;
+  if (window.indexSheet?.selectTab) return window.indexSheet.selectTab('02');
   if (window.indexSheet && !await window.indexSheet.prepareLogout()) return;
   if (!isCurrent(owner)) return;
   persistDraft();
@@ -652,6 +661,8 @@ function fillEditor(day, entry) {
   const feelingMode = entry?.[4];
   byId('feeling-mode').value = ['complain', 'other'].includes(feelingMode) ? feelingMode : 'reflect';
   fields.forEach((id, i) => { byId(id).value = entry?.[i] ?? ''; });
+  byId('legacy-diary-content').hidden = !fields.some(id => byId(id).value.length > 0);
+  byId('legacy-diary-content').open = false;
   const tasks = tasksFrom(entry?.[3]);
   byId('tasks').replaceChildren();
   if (tasks.length) tasks.forEach(addTask);
@@ -667,6 +678,8 @@ function fillEditor(day, entry) {
 function clearVisibleEditor() {
   hideTaskPopup();
   fields.forEach(id => { byId(id).value = ''; });
+  byId('legacy-diary-content').hidden = true;
+  byId('legacy-diary-content').open = false;
   byId('tasks').replaceChildren();
   byId('previous-entry').replaceChildren();
   byId('history').replaceChildren();
@@ -721,7 +734,7 @@ function showDraftChoices(owner, records) {
       panel.hidden = true;
       panel.replaceChildren();
       setEditorReady(true);
-      byId('feeling').focus();
+      byId('add-task').focus();
       draftNotice.textContent = record ? '草稿已保存在此裝置，尚未同步' : '已載入雲端內容；其他本機草稿仍保留於此裝置。';
     };
     block.append(label, details, button);
@@ -917,7 +930,7 @@ byId('logout-btn').onclick = async () => {
   ++navigationEpoch;
   currentUser = null;
   window.indexSheet?.setUser(null);
-  weeklyGrowth?.setUser(null);
+  weeklyUserChange = weeklyGrowth?.setUser(null) ?? Promise.resolve();
   entriesCache = {};
   cloudVersions = {};
   clearVisibleEditor();
@@ -965,7 +978,7 @@ async function syncSession(session) {
   currentUser = nextUser;
   entriesCache = {};
   cloudVersions = {};
-  weeklyGrowth?.setUser(nextUser);
+  weeklyUserChange = weeklyGrowth?.setUser(nextUser) ?? Promise.resolve();
   activeDay = undefined;
   clearVisibleEditor();
   window.indexSheet?.setUser(nextUser);
@@ -1052,6 +1065,20 @@ window.diarySheetBridge = {
   state: () => ({userId: currentUser?.id ?? null, projectId, day: activeDay, ready: editorReady, draftError}),
   switchDay, persistDraft, hideTaskPopup, taskDisclosure,
   getSavedDays: () => Object.keys(entriesCache),
+  getWeeklyState: () => weeklyGrowth?.model.state() ?? null,
+  prepareWeeklyLeave: () => weeklyGrowth ? weeklyGrowth.prepareLogout() : Promise.resolve(true),
+  async enterWeekly(day) {
+    const owner = currentUser && context();
+    if (!owner || !weeklyGrowth) return false;
+    await weeklyUserChange;
+    if (!isCurrent(owner)) return false;
+    const state = weeklyGrowth.model.state();
+    if (state.user !== owner.userId) return false;
+    if (state.week !== window.WeeklyGrowth.monday(day)) await weeklyGrowth.model.load(day);
+    if (!isCurrent(owner)) return false;
+    const loaded = weeklyGrowth.model.state();
+    return loaded.user === owner.userId && loaded.week === window.WeeklyGrowth.monday(day) && !loaded.localFailed;
+  },
 };
 </script>
 </html>

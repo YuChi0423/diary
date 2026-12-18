@@ -202,7 +202,7 @@
       }
     };
   }
-  function createWeeklyGrowth({sb, project, getDiaries, openDiary, showDiary}) {
+  function createWeeklyGrowth({sb, project, getDiaries, openDiary, showDiary, onWeekChange = () => {}, beforeWeekChange = () => true}) {
     const d = document, host = d.getElementById('weekly-view');
     const node = (tag, text, parent, attrs = {}) => { const x = d.createElement(tag); if (text) x.textContent = text; Object.assign(x, attrs); if (parent) parent.append(x); return x; };
     const channel = typeof BroadcastChannel === 'function' ? new BroadcastChannel('weekly-growth-drafts-v1') : null;
@@ -260,7 +260,12 @@
     const message = node('p', '', host, {role: 'status'});
     const notice = node('p', '每週草稿只保存在此瀏覽器，並未加密。手動儲存才同步雲端。', host);
     const conflictPanel = node('section', '', host, {hidden: true, className: 'weekly-conflict'});
-    prev.onclick = () => model.load(shift(model.state().week, -7)); next.onclick = () => model.load(shift(model.state().week, 7)); current.onclick = () => model.load(monday());
+    async function navigateWeek(target) {
+      const owner = model.state().user;
+      if (!owner || !await beforeWeekChange(target) || model.state().user !== owner) return;
+      await model.load(target);
+    }
+    prev.onclick = () => navigateWeek(shift(model.state().week, -7)); next.onclick = () => navigateWeek(shift(model.state().week, 7)); current.onclick = () => navigateWeek(monday());
     save.onclick = () => model.save(); reload.onclick = () => model.load();
     function editData(fn) { const value = model.state().data; fn(value); model.edit(value); }
     function displayVersion(title, record, parent) {
@@ -296,6 +301,7 @@
         }
       }
       refreshDiaries();
+      onWeekChange({user: state.user, week: state.week, ready: state.ready, localFailed: state.localFailed});
     }
     function refreshDiaries() {
       const state = model.state(); diaryList.replaceChildren();
