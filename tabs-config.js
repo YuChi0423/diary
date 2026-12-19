@@ -12,5 +12,6 @@
     ['08','Dusty Rose','#C9A8A8','#F3ECEC','#463335'],
     ['09','Mauve Taupe','#B29397','#F0E9EA','#3A2A2C'],
   ];
-  window.TABS_CONFIG = Object.freeze(colors.map(([id,name,accentColor,tintBg,textColor]) => Object.freeze({id,name,title:({'01':'小行動','02':'周計劃'}[id] ?? ''),accentColor,tintBg,textColor})));
+  window.DEFAULT_CATEGORY_TITLES = Object.freeze({'01':'小行動','02':'周計劃'});
+  window.TABS_CONFIG = Object.freeze(colors.map(([id,name,accentColor,tintBg,textColor]) => Object.freeze({id,name,title:'',accentColor,tintBg,textColor})));
 })();

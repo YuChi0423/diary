@@ -6,7 +6,7 @@
   // Older categories stay addressable through the directory, using their original storage IDs.
   const LEGACY_TABS = ['10','11','12'].map(id => Object.freeze({id,name:'',title:'',accentColor:'#D8D4CE',tintBg:'#F4F2EF',textColor:'#443E38'}));
   const ALL_TABS = [...TABS_CONFIG,...LEGACY_TABS];
-  const categoryTitle = (values, id) => Object.prototype.hasOwnProperty.call(values, id) ? values[id] : (ALL_TABS.find(tab => tab.id === id)?.title ?? '');
+  const categoryTitle = (values, id) => Object.prototype.hasOwnProperty.call(values, id) ? values[id] : (window.DEFAULT_CATEGORY_TITLES?.[id] ?? ALL_TABS.find(tab => tab.id === id)?.title ?? '');
   const PREFIX = 'diary-index-sheet-v1';
   const fresh = () => ({note:'', reflection:'', tasks:[]});
   const validData = data => data && typeof data.note === 'string' && typeof data.reflection === 'string' && Array.isArray(data.tasks) && data.tasks.every(task => typeof task?.text === 'string' && typeof task.done === 'boolean');
@@ -104,8 +104,24 @@
       localData = fresh(); lastRaw = null; dirty = blocked = false; localStatus('');
     }
     const visibleTitle = id => id === selected ? title.value : categoryTitle(names, id);
+    let tabOrder = TABS_CONFIG.map(tab=>tab.id), orderOwner, orderDrag;
+    const orderKey = () => keyFor(project,userId||'anonymous','view','tab-order');
+    function loadTabOrder(){
+      const owner=orderKey();if(owner===orderOwner)return;
+      orderDrag?.cancel();orderOwner=owner;tabOrder=TABS_CONFIG.map(tab=>tab.id);
+      try{const raw=localStorage.getItem(owner);if(raw&&window.TabOrder)tabOrder=window.TabOrder.normalize(JSON.parse(raw));}catch{/* Sorting falls back without touching notes or saved preferences. */}
+    }
+    function orderedTabs(){return tabOrder.map(id=>TABS_CONFIG.find(tab=>tab.id===id)).filter(Boolean);}
+    function commitTabOrder(next){
+      if(orderOwner!==orderKey())return;
+      tabOrder=window.TabOrder.normalize(next);
+      try{localStorage.setItem(orderOwner,JSON.stringify(tabOrder));}
+      catch{$('sheet-notice').textContent='排序已在本頁生效，但無法保存在此裝置。';}
+      drawTabs();
+    }
     function drawTabs() {
-      const tabs = TABS_CONFIG.map(config => {
+      loadTabOrder();orderDrag?.cancel();
+      const tabs = orderedTabs().map(config => {
         const button = document.createElement('button'); button.type = 'button'; button.className = 'index-tab';
         button.style.setProperty('--tab-color',config.accentColor); button.style.setProperty('--tab-ink',config.textColor);
         button.dataset.tab = config.id; button.setAttribute('aria-current', selected === config.id ? 'page' : 'false');
@@ -113,7 +129,7 @@
         const label = document.createElement('span'); label.className='index-tab-label'; label.dataset.named=String(Boolean(visibleTitle(config.id))); label.textContent=visibleTitle(config.id)||config.id; button.append(label);
         const tip = document.createElement('span'); tip.className='tab-tooltip'; tip.textContent=visibleTitle(config.id) || config.id+'（未命名）';
         button.append(tip); button.onclick=()=>selectTab(config.id);
-        button.onkeydown=event=>{ if(['ArrowDown','ArrowUp','Home','End'].includes(event.key)){event.preventDefault(); const i=TABS_CONFIG.findIndex(item=>item.id===config.id),count=TABS_CONFIG.length;const n=event.key==='Home'?0:event.key==='End'?count-1:(i+(event.key==='ArrowDown'?1:count-1))%count;$('index-tabs').children[n].focus();} };
+        button.onkeydown=event=>{ if(['ArrowDown','ArrowUp','Home','End'].includes(event.key)){event.preventDefault(); const i=tabOrder.indexOf(config.id),count=tabOrder.length;const n=event.key==='Home'?0:event.key==='End'?count-1:(i+(event.key==='ArrowDown'?1:count-1))%count;$('index-tabs').children[n].focus();} };
         return button;
       });
       $('index-tabs').replaceChildren(...tabs);
@@ -126,7 +142,8 @@
       };
       const legacy=document.createElement('details');legacy.className='legacy-categories';
       const summary=document.createElement('summary');summary.textContent='先前分類 10–12';legacy.append(summary,...LEGACY_TABS.map(directoryButton));
-      $('category-directory').replaceChildren(...TABS_CONFIG.map(directoryButton),legacy);
+      $('category-directory').replaceChildren(...orderedTabs().map(directoryButton),legacy);
+      if(!orderDrag&&window.TabOrder)orderDrag=window.TabOrder.create({container:$('index-tabs'),getOrder:()=>[...tabOrder],onCommit:commitTabOrder});
     }
     function closeDirectory(){ $('category-directory').hidden=true;$('category-directory-toggle').setAttribute('aria-expanded','false'); }
     function showPanels(){
