@@ -31,6 +31,44 @@
     const writer = crypto.randomUUID(), memoryRecovery = new Map();
     let selectedDateByTab = {}, viewStateBlocked = false, cloudInitialized = false, dateTicket = 0, weeklySyncing = 0;
     const taipeiToday = () => new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Taipei'}).format(new Date());
+
+    let historyGeneration=0,weeklyHistoryReadSeq=0,weeklyHistoryPending=null,weeklyHistoryCache=null,weeklyHistoryOwner='',weeklyHistorySignature='';
+    const mainHistory=window.HistoryList&&$('history-section')?window.HistoryList.create({host:$('history-section'),list:$('history'),empty:$('empty'),onOpen:(day,scope)=>{if(scope===historyScope('main'))return changeDate(day);}}):null;
+    const archiveHistory=window.HistoryList&&$('archive-history-section')?window.HistoryList.create({host:$('archive-history-section'),list:$('archive-history'),empty:$('archive-history-empty'),onOpen:(day,scope)=>{if(selected==='02'&&scope===historyScope('archive'))return changeDate(day);}}):null;
+    function historyScope(kind){return [project,userId,selected,selected==='01'?bridge.state().day:localDay,kind].join('|');}
+    function localHistoryEntries(tab){
+      const prefix=keyFor(project,userId,tab,'');const out={};
+      for(let i=0;i<localStorage.length;i++){
+        const key=localStorage.key(i);if(!key?.startsWith(prefix))continue;
+        const tail=key.slice(prefix.length);if(tail.includes('|')||!weekDates(tail).length)continue;
+        const raw=localStorage.getItem(key);let record;try{record=JSON.parse(raw);}catch{continue;}
+        if(record?.schema===1&&record.project===project&&record.userId===userId&&record.tab===tab&&record.day===tail&&validData(record.data))out[tail]=record.data;
+      }return out;
+    }
+    async function refreshHistory(force=false){
+      if(!mainHistory)return;
+      const scope=historyScope('main'),owner=userId,ticket=epoch,generation=historyGeneration;let awaited=null;
+      mainHistory.setScope(scope);
+      if(!owner){mainHistory.update([],scope);archiveHistory?.update([],historyScope('archive'));return;}
+      $('empty').textContent='目前沒有其他已儲存紀錄。';
+      if($('archive-history-section'))$('archive-history-section').hidden=selected!=='02';
+      const still=()=>owner===userId&&ticket===epoch&&generation===historyGeneration&&scope===historyScope('main');
+      try{
+        if(selected==='01'){mainHistory.update(window.HistoryList.rows(bridge.getDiaryHistory?.()||{},'diary',bridge.state().day),scope);return;}
+        if(selected!=='02'){mainHistory.update(window.HistoryList.rows(localHistoryEntries(selected),'local',localDay),scope);return;}
+        if(archiveHistory)try{archiveHistory.update(window.HistoryList.rows(localHistoryEntries('02'),'local',localDay),historyScope('archive'));}catch{archiveHistory.error('先前分類筆記暫時無法更新，已保留列表。',historyScope('archive'));}
+        const cacheOwner=[project,userId].join('|');
+        if(weeklyHistoryOwner===cacheOwner&&weeklyHistoryCache)mainHistory.update(window.HistoryList.rows(weeklyHistoryCache,'weekly',weekDates(localDay)[0]),scope);
+        if(weeklyHistoryOwner===cacheOwner&&weeklyHistoryCache&&!force)return;
+        if(force||!weeklyHistoryPending||weeklyHistoryPending.owner!==cacheOwner)weeklyHistoryPending={owner:cacheOwner,seq:++weeklyHistoryReadSeq,promise:bridge.fetchWeeklyHistory?bridge.fetchWeeklyHistory():Promise.resolve({})};
+        awaited=weeklyHistoryPending;const entries=await awaited.promise;
+        if(owner!==userId||ticket!==epoch||generation!==historyGeneration||awaited.seq!==weeklyHistoryReadSeq)return;
+        weeklyHistoryOwner=cacheOwner;weeklyHistoryCache=entries;
+        if(!still()){if(selected==='02')refreshHistory();return;}
+        mainHistory.update(window.HistoryList.rows(entries,'weekly',weekDates(localDay)[0]),scope);
+      }catch{if(still())mainHistory.error('過往紀錄暫時無法更新，已保留先前載入的列表。',scope);}
+      finally{if(awaited&&weeklyHistoryPending===awaited)weeklyHistoryPending=null;}
+    }
     const localStatus = text => { $('local-status').textContent = text; };
     const namesKey = () => keyFor(project, userId, 'titles', 'all');
     const viewKey = () => keyFor(project, userId, 'view', 'selected-dates');
@@ -98,7 +136,7 @@
     function drawHeading() {
       showPanels();
       const config=ALL_TABS.find(tab=>tab.id===selected);
-      root.style.setProperty('--sheet-accent',config.accentColor);root.style.setProperty('--sheet-tint',config.tintBg);
+      root.style.setProperty('--sheet-text',config.textColor);root.style.setProperty('--sheet-accent',config.accentColor);root.style.setProperty('--sheet-tint',config.tintBg);
       title.value=categoryTitle(names, selected);titleBaseline=title.value;title.placeholder='點擊設定 '+selected+' 分類名稱';
       date.value=selected==='01'?(cloudInitialized?(bridge.state().day||localDay):(selectedDateByTab['01']||localDay)):localDay;
       date.disabled=!userId||(selected==='01'&&!cloudInitialized);
@@ -115,6 +153,7 @@
         if(contentDays.includes(day)){button.dataset.hasContent='true';const dot=document.createElement('span');dot.className='weekday-content-dot';dot.setAttribute('aria-hidden','true');button.append(dot);}
         button.onclick=()=>changeDate(day);return button;
       }));
+      refreshHistory();
     }
     function saveTitle() {
       if(!userId || namesBlocked)return title.value===titleBaseline;
@@ -255,6 +294,7 @@
     const api={
       setUser(user){
         const next=user?.id||null;if(next===userId)return;
+        ++historyGeneration;++weeklyHistoryReadSeq;weeklyHistoryPending=null;weeklyHistoryCache=null;weeklyHistoryOwner='';weeklyHistorySignature='';
         if(userId && (dirty||blocked||title.value!==titleBaseline))memoryRecovery.set(userId,{tab:selected,day:localDay,data:selected==='01'?null:fieldData(),title:title.value,titleBaseline,blocked,lastRaw});
         ++epoch;++dateTicket;userId=next;selected='01';localDay='';names={};titleBaseline='';namesBlocked=false;switching=false;selectedDateByTab={};viewStateBlocked=false;cloudInitialized=false;
         clearLocal();title.value='';closeDirectory();cloud.hidden=false;local.hidden=true;
@@ -285,7 +325,7 @@
         if(bridge.state().day!==targetDay)await bridge.switchDay(targetDay);
         if(owner===userId&&ticket===epoch&&selected==='01'){localDay=bridge.state().day;date.value=localDay;drawWeekdays();}
       },
-      selectTab, changeDate,
+      selectTab, changeDate, refreshHistory,
       async beforeWeeklyNavigate(day){
         const owner=userId,ticket=epoch;
         if(selected!=='02')return true;
@@ -295,6 +335,7 @@
       },
       weekChanged(state){
         if(selected!=='02'||weeklySyncing||state.user!==userId||state.localFailed||!weekDates(state.week).length)return;
+        const ws=bridge.getWeeklyState?.();const signature=[state.user,state.week,ws?.base?.revision??'none'].join('|');if(signature!==weeklyHistorySignature){weeklyHistorySignature=signature;refreshHistory(true);}
         if(weekDates(localDay)[0]===state.week)return;
         if(!saveLocal()||!rememberDate('02',state.week))return;
         localDay=state.week;date.value=localDay;loadLocal();drawWeekdays();

@@ -72,6 +72,7 @@ h1,.book h2{font-family:"Songti TC","Noto Serif TC",serif}
 </style>
 <link rel="stylesheet" href="index-sheet.css">
 <script src="tabs-config.js" defer></script>
+<script src="history-list.js" defer></script>
 <script src="index-sheet.js" defer></script>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script src="weekly-growth.js"></script>
@@ -151,11 +152,7 @@ h1,.book h2{font-family:"Songti TC","Noto Serif TC",serif}
       <p id="status" role="status"></p>
     </form>
   </div>
-  <section aria-labelledby="history-title">
-    <h2 id="history-title">過往日記</h2>
-    <p id="empty">儲存第一篇後，就能在這裡回看。</p>
-    <ul id="history"></ul>
-  </section>
+
     </div>
     <div id="weekly-view" hidden aria-label="每週自我成長"></div>
     <details id="weekly-local-archive" hidden><summary id="weekly-local-archive-title">先前分類筆記</summary>
@@ -168,8 +165,14 @@ h1,.book h2{font-family:"Songti TC","Noto Serif TC",serif}
       </details>
       <div class="actions"><button type="button" id="local-save" class="primary">儲存在此裝置</button><button type="button" id="local-remove">刪除此日分類筆記</button></div>
       <p id="local-status" role="status"></p><button type="button" id="local-versions">查看此日保留版本</button><div id="local-conflict" hidden role="status"></div>
+<section id="archive-history-section" class="archive-history" hidden><h3>先前分類筆記</h3><p id="archive-history-empty">尚無其他日期的先前分類筆記。</p><ul id="archive-history"></ul></section>
     </section>
     </details>
+  <section id="history-section" aria-labelledby="history-title">
+    <h2 id="history-title">過往日記</h2>
+    <p id="empty">儲存第一篇後，就能在這裡回看。</p>
+    <ul id="history"></ul>
+  </section>
     </div>
   </div>
   <nav id="index-tabs" class="index-tabs" aria-label="筆記分類"></nav>
@@ -610,18 +613,18 @@ function renderPreviousTasks(answer, day, tasks) {
 }
 
 function renderHistory(entries) {
-  const days = Object.keys(entries).sort().reverse();
-  byId('empty').hidden = days.length > 0;
-  byId('history').replaceChildren(...days.map(day => {
-    const item = document.createElement('li');
-    const button = document.createElement('button');
-    const excerpt = entries[day].slice(0, 3).find(Boolean) ?? tasksFrom(entries[day][3])[0]?.text;
-    button.textContent = day + (excerpt ? '　' + Array.from(excerpt).slice(0, 36).join('') : '');
-    button.onclick = () => {
-      switchDay(day).then(changed => { if (changed) date.focus(); });
-    };
-    item.append(button);
-    return item;
+  if(window.indexSheet?.refreshHistory){window.indexSheet.refreshHistory();return;}
+  const records=window.HistoryList?window.HistoryList.rows(entries,'diary',activeDay):Object.keys(entries).sort().reverse().filter(day=>day!==activeDay).map(day=>{
+    const entry=entries[day],notes=Array.isArray(entry)?entry.slice(0,3).map(x=>typeof x==='string'?x.trim():''):[],tasks=tasksFrom(entry?.[3]);
+    const body=notes.find(Boolean)||tasks.map(x=>typeof x?.text==='string'?x.text.trim():'').find(Boolean);
+    const count=notes.filter(Boolean).length+tasks.filter(x=>(typeof x?.text==='string'&&x.text.trim())||x?.done===true).length;
+    return {day,preview:body||(count?'（含 '+count+' 項紀錄）':null)};
+  }).filter(x=>x.preview!==null);
+  byId('empty').hidden=records.length>0;
+  byId('history').replaceChildren(...records.slice(0,2).map(({day,preview})=>{
+    const item=document.createElement('li'),button=document.createElement('button');button.type='button';
+    button.textContent=day+'　'+Array.from(preview.replace(/\s+/gu,' ')).slice(0,64).join('');
+    button.onclick=()=>switchDay(day);item.append(button);return item;
   }));
 }
 
@@ -1064,6 +1067,13 @@ if (window.__DIARY_TEST__) window.diaryTest = {
 window.diarySheetBridge = {
   state: () => ({userId: currentUser?.id ?? null, projectId, day: activeDay, ready: editorReady, draftError}),
   switchDay, persistDraft, hideTaskPopup, taskDisclosure,
+  getDiaryHistory:()=>entriesCache,
+  async fetchWeeklyHistory(){
+    const owner=currentUser&&context();if(!owner)throw new Error('NO_SESSION');
+    const {data,error}=await sb.from('weekly_growth').select('week_start,data').eq('user_id',owner.userId).order('week_start',{ascending:false});
+    if(!isCurrent(owner))throw new Error('STALE_SESSION');if(error)throw new Error('HISTORY_READ');
+    return Object.fromEntries((data??[]).map(row=>[row.week_start,row.data]));
+  },
   getSavedDays: () => Object.keys(entriesCache),
   getWeeklyState: () => weeklyGrowth?.model.state() ?? null,
   prepareWeeklyLeave: () => weeklyGrowth ? weeklyGrowth.prepareLogout() : Promise.resolve(true),

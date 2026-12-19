@@ -119,3 +119,21 @@ footer{font:10px/1.8 var(--sheet-ui);color:#8a969a;margin:14px 42px 0 18px}
 .index-tab-label{display:block;writing-mode:horizontal-tb;text-orientation:mixed;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-height:calc(100% - 12px);min-height:0;line-height:1.2;letter-spacing:.05em}
 
 .index-tab-label[data-named=true]{writing-mode:vertical-rl}
+
+#history-section,#archive-history-section{margin:24px 0 0;padding:20px 0 0;border:0;border-top:1px solid rgba(60,58,56,.12);border-radius:0;background:#fff;scroll-margin-top:12px}
+#history-section h2,#archive-history-section h3{font:500 13px/1.8 var(--sheet-serif);color:#68777d;margin:0 0 8px}
+#history-section>p,#archive-history-section>p{font:11px/1.8 var(--sheet-ui);color:#8a9295}
+#history .history-record,#archive-history .history-record{display:grid;grid-template-columns:90px minmax(0,1fr);gap:14px;align-items:baseline;width:100%;min-width:0;padding:9px 0;border:0;border-radius:0;background:transparent;text-align:left;color:#4A4946;white-space:nowrap;overflow:hidden}
+#history li+li,#archive-history li+li{margin:0;border-top:1px solid rgba(60,58,56,.08)}
+.history-record time{font:11px/1.8 var(--sheet-ui);letter-spacing:.02em}
+.history-record .history-preview{display:block;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font:13px/1.8 var(--sheet-serif);letter-spacing:.03em}
+.history-controls{display:flex;justify-content:flex-end;align-items:center;gap:16px;margin-top:10px;min-width:0;flex-wrap:wrap}
+.history-controls button{background:transparent;border:0;border-radius:0;min-height:36px;padding:6px 4px;color:#4A4946;font:11px/1.8 var(--sheet-ui)}
+.history-text-control{text-decoration:underline;text-decoration-color:var(--sheet-accent);text-underline-offset:4px;text-decoration-thickness:1px}
+.history-pager{display:flex;align-items:center;gap:10px;font:11px/1.5 var(--sheet-ui);color:#4A4946}
+.history-pager span{border-bottom:1px solid var(--sheet-accent);color:var(--sheet-text,#4A4946);padding:4px}
+.history-controls .history-pager button{width:36px;height:36px;min-width:36px;padding:0;border:1px solid rgba(60,58,56,.14);font:22px/1 var(--sheet-ui)}
+.history-controls button:disabled{opacity:.35;pointer-events:none}
+.history-warning:empty,.history-controls:empty{display:none}
+.history-warning{font:11px/1.8 var(--sheet-ui);color:#8a6d60;margin-top:8px}
+@media(max-width:767px){#history .history-record,#archive-history .history-record{grid-template-columns:79px minmax(0,1fr);gap:9px}.history-record time{font-size:10px}.history-record .history-preview{font-size:12px}.history-controls{gap:12px}}
